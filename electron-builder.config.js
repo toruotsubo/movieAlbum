@@ -6,16 +6,22 @@ require('dotenv').config();
 module.exports = {
   appId: 'com.moviealbum.app',
   productName: 'movieAlbum',
+  compression: 'maximum',
   directories: {
     output: 'release',
   },
   files: [
     'dist-electron/**/*',
     'out/**/*',
+    '!node_modules/**/*',
   ],
-  asarUnpack: [
-    '**/node_modules/ffmpeg-static/**/*',
+  extraResources: [
+    {
+      from: 'node_modules/ffmpeg-static/ffmpeg.exe',
+      to: 'ffmpeg/ffmpeg.exe',
+    },
   ],
+  afterPack: 'scripts/after-pack.js',
   extraFiles: [
     {
       from: 'LICENSE',
