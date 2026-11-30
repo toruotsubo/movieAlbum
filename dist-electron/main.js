@@ -804,6 +804,22 @@ var import_fs2 = __toESM(require("fs"));
 var import_electron2 = require("electron");
 function getFFmpegPath() {
   try {
+    if (import_electron2.app?.isPackaged && process.resourcesPath) {
+      const extraResourcePath = import_path2.default.join(process.resourcesPath, "ffmpeg", "ffmpeg.exe");
+      if (import_fs2.default.existsSync(extraResourcePath)) {
+        return extraResourcePath;
+      }
+      const unpackedFallbackPath = import_path2.default.join(
+        process.resourcesPath,
+        "app.asar.unpacked",
+        "node_modules",
+        "ffmpeg-static",
+        "ffmpeg.exe"
+      );
+      if (import_fs2.default.existsSync(unpackedFallbackPath)) {
+        return unpackedFallbackPath;
+      }
+    }
     let binaryPath = null;
     try {
       const ffmpegStatic = require("ffmpeg-static");
@@ -816,12 +832,6 @@ function getFFmpegPath() {
       }
       if (import_fs2.default.existsSync(binaryPath)) {
         return binaryPath;
-      }
-    }
-    if (import_electron2.app?.isPackaged && process.resourcesPath) {
-      const fallbackPath = import_path2.default.join(process.resourcesPath, "app.asar.unpacked", "node_modules", "ffmpeg-static", "ffmpeg.exe");
-      if (import_fs2.default.existsSync(fallbackPath)) {
-        return fallbackPath;
       }
     }
   } catch (err) {
