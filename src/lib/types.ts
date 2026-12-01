@@ -13,6 +13,7 @@ export interface AppSettings {
   custom_field_3_display_in_list?: boolean;
   key_fields: string[]; // JSON array stored in DB
   field_order?: string[]; // Order of metadata fields
+  autocomplete_fields?: string[]; // Fields to auto-complete from directory/file names on new registration
   language?: 'auto' | 'ja' | 'en' | 'zh-CN' | 'zh-TW' | null; // Language setting
   theme?: ThemeSetting | null; // Color theme setting
   database_name?: string;
@@ -53,6 +54,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     'custom_field_2',
     'custom_field_3',
   ],
+  autocomplete_fields: [],
   language: 'auto',
   theme: 'dark',
   database_name: '設定ファイル_00',

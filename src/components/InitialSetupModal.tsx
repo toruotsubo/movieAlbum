@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { AppSettings, ALL_BASE_FIELDS, DEFAULT_FIELD_ORDER, DatabaseState, ThemeSetting } from '../lib/types';
-import { Check, Radio, Circle, RotateCcw, GripVertical, Lock, Plus, Trash2, Globe, Palette, ChevronDown, ExternalLink, FileText, Copy, CheckCheck, ChevronRight, Settings, Scale, Edit, Save, X } from 'lucide-react';
+import { Check, Radio, Circle, RotateCcw, GripVertical, Lock, Plus, Trash2, Globe, Palette, ChevronDown, ExternalLink, FileText, Copy, CheckCheck, ChevronRight, Settings, Scale, Edit, Save, X, ListVideo, Sparkles } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useApp } from './AppProvider';
 import { LanguageSetting } from '../lib/translations';
@@ -30,6 +30,7 @@ interface InitialSetupModalProps {
     custom_field_3_display_in_list?: boolean;
     key_fields: string[];
     field_order?: string[];
+    autocomplete_fields?: string[];
     language?: LanguageSetting;
     theme?: ThemeSetting;
     database_name?: string;
@@ -50,7 +51,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
   onResetData,
   onClose,
 }) => {
-  const { t } = useApp();
+  const { t, lang } = useApp();
   const modalRef = useFocusTrap<HTMLDivElement>(isOpen);
   const [databaseName, setDatabaseName] = useState('設定ファイル_00');
   const [genreLabel, setGenreLabel] = useState('');
@@ -64,6 +65,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
   const [custom2DisplayInList, setCustom2DisplayInList] = useState(true);
   const [custom3DisplayInList, setCustom3DisplayInList] = useState(true);
   const [selectedKeyFields, setSelectedKeyFields] = useState<string[]>(['genre']);
+  const [autocompleteFields, setAutocompleteFields] = useState<string[]>([]);
   const [selectedLanguage, setSelectedLanguage] = useState<LanguageSetting>('auto');
   const [selectedTheme, setSelectedTheme] = useState<ThemeSetting>('dark');
   const [activeTab, setActiveTab] = useState<'settings' | 'licenses'>('settings');
@@ -205,6 +207,12 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
         setSelectedKeyFields(['genre']);
       }
 
+      setAutocompleteFields(
+        Array.isArray(currentSettings.autocomplete_fields)
+          ? currentSettings.autocomplete_fields.filter((id) => id !== 'title' && id !== 'rating')
+          : []
+      );
+
       // Initialize field_order without 'title' and 'rating'
       const defaultNonFixed = DEFAULT_FIELD_ORDER.filter((id) => id !== 'title' && id !== 'rating');
       if (currentSettings.field_order && currentSettings.field_order.length > 0) {
@@ -343,6 +351,17 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
     }
   };
 
+  const handleToggleAutocompleteField = (fieldId: string, checked: boolean) => {
+    if (isFieldDisabled(fieldId)) return;
+    setAutocompleteFields((prev) =>
+      checked
+        ? prev.includes(fieldId)
+          ? prev
+          : [...prev, fieldId]
+        : prev.filter((id) => id !== fieldId)
+    );
+  };
+
   const handleSave = () => {
     const fullFieldOrder = ['title', 'rating', ...reorderableFieldIds];
     const validKeyFields = selectedKeyFields.filter((id) => !isFieldDisabled(id));
@@ -373,6 +392,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
       custom_field_3_display_in_list: custom3DisplayInList,
       key_fields: validKeyFields.length > 0 ? validKeyFields : ['genre'],
       field_order: fullFieldOrder,
+      autocomplete_fields: autocompleteFields.filter((id) => id !== 'title' && id !== 'rating' && !isFieldDisabled(id)),
       language: selectedLanguage,
       theme: selectedTheme,
     });
@@ -398,6 +418,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
     setCustom2DisplayInList(true);
     setCustom3DisplayInList(true);
     setSelectedKeyFields(['genre']);
+    setAutocompleteFields([]);
     setSelectedLanguage('auto');
     setSelectedTheme('dark');
     setReorderableFieldIds(DEFAULT_FIELD_ORDER.filter((id) => id !== 'title' && id !== 'rating'));
@@ -522,9 +543,19 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
               {t('settings_key_fields_count', { count: selectedKeyFields.length }) || `キー項目: ${selectedKeyFields.length} / 3`}
             </span>
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            {t('settings_section2_desc')}
-          </p>
+          <div className="space-y-1 text-xs text-slate-500 dark:text-slate-400">
+            <p>{t('settings_section2_desc')}</p>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="inline-flex items-center gap-0.5">
+                <ListVideo className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{lang === 'en' ? `: ${t('settings_custom_display_in_list')}` : `：${t('settings_custom_display_in_list')}`}</span>
+              </span>
+              <span className="inline-flex items-center gap-0.5">
+                <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{lang === 'en' ? `: ${t('settings_autocomplete_from_path')}` : `：${t('settings_autocomplete_from_path')}`}</span>
+              </span>
+            </div>
+          </div>
 
           <div className="space-y-2">
             {/* Title (Fixed at position 1) */}
@@ -751,6 +782,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
                     <div className="flex items-center gap-3 shrink-0">
                       {fieldId.startsWith('custom_field_') && (
                         <label
+                          title={t('settings_custom_display_in_list')}
                           className={clsx(
                             'flex items-center gap-1.5 text-xs select-none',
                             isDisabled
@@ -765,6 +797,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
                           <input
                             type="checkbox"
                             disabled={isDisabled}
+                            aria-label={t('settings_custom_display_in_list')}
                             checked={
                               fieldId === 'custom_field_1'
                                 ? custom1DisplayInList
@@ -780,9 +813,32 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
                             }}
                             className="rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500 bg-white dark:bg-slate-900 w-3.5 h-3.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                           />
-                          <span>{t('settings_custom_display_in_list')}</span>
+                          <ListVideo className="w-4 h-4 shrink-0" aria-hidden="true" />
                         </label>
                       )}
+                      <label
+                        title={t('settings_autocomplete_from_path')}
+                        className={clsx(
+                          'flex items-center gap-1.5 text-xs select-none',
+                          isDisabled
+                            ? 'text-slate-400 dark:text-slate-600 cursor-not-allowed'
+                            : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white cursor-pointer'
+                        )}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (isDisabled) e.preventDefault();
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={isDisabled}
+                          aria-label={t('settings_autocomplete_from_path')}
+                          checked={!isDisabled && autocompleteFields.includes(fieldId)}
+                          onChange={(e) => handleToggleAutocompleteField(fieldId, e.target.checked)}
+                          className="rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500 bg-white dark:bg-slate-900 w-3.5 h-3.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        />
+                        <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      </label>
                       <span className={clsx('text-xs font-mono', isDisabled ? 'text-slate-400 dark:text-slate-700' : 'text-slate-400 dark:text-slate-600')}>
                         #{index + 1}
                       </span>

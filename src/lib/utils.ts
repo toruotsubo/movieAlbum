@@ -500,6 +500,241 @@ export function findKanaForCast(
   return resultKanas.join(', ');
 }
 
+export type MultiValueAutocompleteFieldId =
+  | 'genre'
+  | 'cast'
+  | 'custom_field_1'
+  | 'custom_field_2'
+  | 'custom_field_3';
+
+export type AutocompleteFieldId =
+  | MultiValueAutocompleteFieldId
+  | 'release_year'
+  | 'release_date';
+
+const AUTOCOMPLETE_MULTI_VALUE_FIELDS = new Set<AutocompleteFieldId>([
+  'genre',
+  'cast',
+  'custom_field_1',
+  'custom_field_2',
+  'custom_field_3',
+]);
+
+function isMultiValueAutocompleteField(
+  fieldId: AutocompleteFieldId
+): fieldId is MultiValueAutocompleteFieldId {
+  return AUTOCOMPLETE_MULTI_VALUE_FIELDS.has(fieldId);
+}
+
+const AUTOCOMPLETE_ALLOWED_FIELDS = new Set<string>([
+  'genre',
+  'cast',
+  'release_year',
+  'release_date',
+  'custom_field_1',
+  'custom_field_2',
+  'custom_field_3',
+]);
+
+interface NormalizedCandidate {
+  original: string;
+  normalized: string;
+}
+
+function normalizeForAutocomplete(str: string): string {
+  return str.normalize('NFC').toLowerCase();
+}
+
+function getPathSegmentsForAutocomplete(filePath: string, fileName: string): string[] {
+  const normalized = (filePath || '').replace(/\\/g, '/');
+  const rawSegments = normalized.split('/').filter(Boolean);
+
+  // Exclude Windows drive letter (e.g. "C:", "D:")
+  const segments =
+    rawSegments.length > 0 && /^[a-zA-Z]:$/.test(rawSegments[0])
+      ? rawSegments.slice(1)
+      : rawSegments;
+
+  if (segments.length > 0) {
+    const dirSegments = segments.slice(0, -1);
+    const lastBase = splitFileName(segments[segments.length - 1]).base;
+    return [...dirSegments, lastBase].map((s) => s.trim()).filter(Boolean);
+  }
+
+  const fallbackBase = splitFileName(fileName || '').base.trim();
+  return fallbackBase ? [fallbackBase] : [];
+}
+
+function collectRegisteredCandidates(
+  fieldId: AutocompleteFieldId,
+  movies: Movie[]
+): NormalizedCandidate[] {
+  const seen = new Map<string, string>();
+
+  for (const movie of movies) {
+    const rawVal = movie[fieldId];
+    if (rawVal === null || rawVal === undefined) continue;
+
+    if (fieldId === 'release_year') {
+      const str = String(rawVal).trim();
+      if (!str) continue;
+      const norm = normalizeForAutocomplete(str);
+      if (!seen.has(norm)) seen.set(norm, str);
+      continue;
+    }
+
+    if (fieldId === 'release_date') {
+      const str = String(rawVal).trim();
+      if (!str || str === '-') continue;
+      const norm = normalizeForAutocomplete(str);
+      if (!seen.has(norm)) seen.set(norm, str);
+      continue;
+    }
+
+    // Multi-value string fields (comma-separated)
+    const parts = String(rawVal)
+      .split(/[,、，]/)
+      .map((s) => s.trim())
+      .filter((s) => Boolean(s) && s !== '-');
+
+    for (const part of parts) {
+      const norm = normalizeForAutocomplete(part);
+      if (!seen.has(norm)) {
+        seen.set(norm, part);
+      }
+    }
+  }
+
+  return Array.from(seen.entries())
+    .map(([normalized, original]) => ({ original, normalized }))
+    .sort((a, b) => b.normalized.length - a.normalized.length);
+}
+
+function matchCandidatesInSegment(
+  segment: string,
+  sortedCandidates: NormalizedCandidate[]
+): { start: number; original: string; normalized: string }[] {
+  const normSeg = normalizeForAutocomplete(segment);
+  if (!normSeg) return [];
+
+  const occupied = new Array<boolean>(normSeg.length).fill(false);
+  const matches: { start: number; original: string; normalized: string }[] = [];
+
+  for (const cand of sortedCandidates) {
+    const len = cand.normalized.length;
+    if (len === 0 || len > normSeg.length) continue;
+
+    let searchFrom = 0;
+    while (searchFrom <= normSeg.length - len) {
+      const idx = normSeg.indexOf(cand.normalized, searchFrom);
+      if (idx === -1) break;
+
+      let overlaps = false;
+      for (let i = idx; i < idx + len; i++) {
+        if (occupied[i]) {
+          overlaps = true;
+          break;
+        }
+      }
+
+      if (!overlaps) {
+        for (let i = idx; i < idx + len; i++) {
+          occupied[i] = true;
+        }
+        matches.push({ start: idx, original: cand.original, normalized: cand.normalized });
+        break;
+      }
+
+      searchFrom = idx + 1;
+    }
+  }
+
+  matches.sort((a, b) => a.start - b.start);
+  return matches;
+}
+
+/**
+ * Extract autocomplete values for configured fields by scanning directory names
+ * (all levels excluding drive letter) and file base name against existing movie data.
+ */
+export function extractAutocompleteFieldsFromPath(
+  filePath: string,
+  fileName: string,
+  settings: AppSettings | null | undefined,
+  movies: Movie[],
+  showKana: boolean = false
+): Partial<Movie> {
+  const configuredFields = settings?.autocomplete_fields;
+  if (!configuredFields || configuredFields.length === 0 || !movies || movies.length === 0) {
+    return {};
+  }
+
+  const segments = getPathSegmentsForAutocomplete(filePath, fileName);
+  if (segments.length === 0) {
+    return {};
+  }
+
+  const result: Partial<Movie> = {};
+
+  for (const rawFieldId of configuredFields) {
+    if (!AUTOCOMPLETE_ALLOWED_FIELDS.has(rawFieldId)) continue;
+    const fieldId = rawFieldId as AutocompleteFieldId;
+
+    // Skip custom fields that have no configured name
+    if (fieldId === 'custom_field_1' && !settings?.custom_field_1_name?.trim()) continue;
+    if (fieldId === 'custom_field_2' && !settings?.custom_field_2_name?.trim()) continue;
+    if (fieldId === 'custom_field_3' && !settings?.custom_field_3_name?.trim()) continue;
+
+    const candidates = collectRegisteredCandidates(fieldId, movies);
+    if (candidates.length === 0) continue;
+
+    if (isMultiValueAutocompleteField(fieldId)) {
+      const matchedValues: string[] = [];
+      const seenNormalized = new Set<string>();
+
+      for (const seg of segments) {
+        const segMatches = matchCandidatesInSegment(seg, candidates);
+        for (const m of segMatches) {
+          if (!seenNormalized.has(m.normalized)) {
+            seenNormalized.add(m.normalized);
+            matchedValues.push(m.original);
+          }
+        }
+      }
+
+      if (matchedValues.length > 0) {
+        result[fieldId] = matchedValues.join(', ');
+      }
+    } else {
+      // Single-value fields (release_year, release_date): prioritize file name and closer parent directories
+      const reversedSegments = [...segments].reverse();
+      for (const seg of reversedSegments) {
+        const segMatches = matchCandidatesInSegment(seg, candidates);
+        if (segMatches.length > 0) {
+          if (fieldId === 'release_year') {
+            const parsed = parseInt(segMatches[0].original, 10);
+            if (!isNaN(parsed)) {
+              result.release_year = parsed;
+            }
+          } else if (fieldId === 'release_date') {
+            result.release_date = segMatches[0].original;
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  if (result.cast && showKana) {
+    const autoKana = findKanaForCast(result.cast, movies);
+    if (autoKana) {
+      result.cast_kana = autoKana;
+    }
+  }
+
+  return result;
+}
+
 const SLIDER_POS_KEY = 'movie_album_slider_positions';
 
 /**
