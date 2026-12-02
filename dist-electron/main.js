@@ -70,6 +70,7 @@ var DEFAULT_APP_SETTINGS = {
     "custom_field_2",
     "custom_field_3"
   ],
+  autocomplete_fields: [],
   language: "auto",
   theme: "dark",
   database_name: "\u8A2D\u5B9A\u30D5\u30A1\u30A4\u30EB_00"
@@ -239,6 +240,9 @@ function loadDatabaseFile(filePath, defaultName) {
   }
   if (!loadedDb.settings.key_fields || loadedDb.settings.key_fields.length === 0) {
     loadedDb.settings.key_fields = ["genre"];
+  }
+  if (!Array.isArray(loadedDb.settings.autocomplete_fields)) {
+    loadedDb.settings.autocomplete_fields = [];
   }
   if (!loadedDb.keyRatings) loadedDb.keyRatings = {};
   if (!loadedDb.keyTags) loadedDb.keyTags = {};
@@ -499,6 +503,7 @@ function saveAppSettings(input) {
     custom_field_3_display_in_list: input.custom_field_3_display_in_list !== void 0 ? input.custom_field_3_display_in_list : jsonDb.settings.custom_field_3_display_in_list !== false,
     key_fields: newKeyFields,
     field_order: input.field_order || jsonDb.settings.field_order || DEFAULT_FIELD_ORDER,
+    autocomplete_fields: input.autocomplete_fields !== void 0 ? input.autocomplete_fields : jsonDb.settings.autocomplete_fields || [],
     language: input.language !== void 0 ? input.language : jsonDb.settings.language || "auto",
     theme: input.theme !== void 0 ? input.theme : jsonDb.settings.theme || "dark"
   };

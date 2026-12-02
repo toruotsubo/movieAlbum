@@ -174,6 +174,9 @@ function loadDatabaseFile(filePath: string, defaultName: string): JsonDatabaseSc
   if (!loadedDb.settings.key_fields || loadedDb.settings.key_fields.length === 0) {
     loadedDb.settings.key_fields = ['genre'];
   }
+  if (!Array.isArray(loadedDb.settings.autocomplete_fields)) {
+    loadedDb.settings.autocomplete_fields = [];
+  }
   if (!loadedDb.keyRatings) loadedDb.keyRatings = {};
   if (!loadedDb.keyTags) loadedDb.keyTags = {};
 
@@ -514,6 +517,10 @@ export function saveAppSettings(input: SaveSettingsInput): AppSettings {
         : jsonDb!.settings.custom_field_3_display_in_list !== false,
     key_fields: newKeyFields,
     field_order: input.field_order || jsonDb!.settings.field_order || DEFAULT_FIELD_ORDER,
+    autocomplete_fields:
+      input.autocomplete_fields !== undefined
+        ? input.autocomplete_fields
+        : jsonDb!.settings.autocomplete_fields || [],
     language: input.language !== undefined ? input.language : jsonDb!.settings.language || 'auto',
     theme: input.theme !== undefined ? input.theme : jsonDb!.settings.theme || 'dark',
   };

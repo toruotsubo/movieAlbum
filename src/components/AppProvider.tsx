@@ -9,7 +9,7 @@ import { MovieFormModal } from './MovieFormModal';
 import { KeyItemFormModal } from './KeyItemFormModal';
 import { ConfirmModal } from './ConfirmModal';
 import { DragDropWrapper } from './DragDropWrapper';
-import { isVideoFile, findInitialCastKana } from '../lib/utils';
+import { isVideoFile, findInitialCastKana, extractAutocompleteFieldsFromPath } from '../lib/utils';
 
 import { Language, TranslationKey, t as translate } from '../lib/translations';
 
@@ -344,7 +344,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         meta = await window.api.extractMetadata(filePath);
       }
 
+      const autocompleted = extractAutocompleteFieldsFromPath(
+        filePath,
+        fileName,
+        settings,
+        movies,
+        showKana
+      );
+
       openEditMovieModal({
+        ...autocompleted,
         file_path: filePath,
         file_name: fileName,
         title: fileName.replace(/\.[^/.]+$/, ''),
