@@ -180,21 +180,26 @@ body {
 .main section ul.horizontal li:nth-last-child(n+2)::after {
   content: ",";
 }
-.main section table {
+.main section .table {
+  width: 100%;
   margin: 1em 0 0;
+  overflow-x: scroll;
 }
-.main section table th,
-.main section table td {
+.main section .table table {
+  white-space: nowrap;
+}
+.main section .table table th,
+.main section .table table td {
   border: 1px solid #888;
   padding: 0.5em 1em;
 }
-.main section table th {
+.main section .table table th {
   background: #f3f3f3;
 }
-.main section table td {
+.main section .table table td {
   min-width: 5em;
 }
-.main section table thead th {
+.main section .table table thead th {
   text-align: center;
 }
 .main section .screenShots {
@@ -234,7 +239,10 @@ body {
   font-size: 1em;
 }
 .main section .banner {
+  display: flex;
+  flex-wrap: wrap;
   margin: 1em 0 0;
+  gap: 0.5em;
 }
 
 .footer {
