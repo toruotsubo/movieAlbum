@@ -735,6 +735,21 @@ export function extractAutocompleteFieldsFromPath(
   return result;
 }
 
+export const RECENTLY_ADDED_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Check whether a movie was newly registered within the last 24 hours.
+ */
+export function isRecentlyAddedMovie(
+  movie: Pick<Movie, 'created_at'>,
+  nowMs: number = Date.now()
+): boolean {
+  if (!movie.created_at) return false;
+  const createdTime = Date.parse(movie.created_at);
+  if (Number.isNaN(createdTime)) return false;
+  return nowMs - createdTime <= RECENTLY_ADDED_WINDOW_MS;
+}
+
 const SLIDER_POS_KEY = 'movie_album_slider_positions';
 
 /**

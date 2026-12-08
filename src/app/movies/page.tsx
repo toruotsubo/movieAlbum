@@ -3,7 +3,7 @@
 import React, { useState, useMemo, useEffect, Suspense } from 'react';
 import { useApp } from '@/components/AppProvider';
 import { RatingStars } from '@/components/RatingStars';
-import { formatMediaUrl, getSplitValues, formatReleaseDate, getKeyFieldLabel, getGenreLabel, groupAllMovies, compareFileNames } from '@/lib/utils';
+import { formatMediaUrl, getSplitValues, formatReleaseDate, getKeyFieldLabel, getGenreLabel, groupAllMovies, compareFileNames, isRecentlyAddedMovie } from '@/lib/utils';
 import { MovieCardSlider } from '@/components/MovieCardSlider';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Movie, DEFAULT_FIELD_ORDER } from '@/lib/types';
@@ -17,6 +17,7 @@ import {
 import { clsx } from 'clsx';
 import { TagFilterPopover } from '@/components/TagFilterPopover';
 import { RatingRangeFilter } from '@/components/RatingRangeFilter';
+import { RecentlyAddedFilterButton } from '@/components/RecentlyAddedFilterButton';
 
 type SortKey = 'title' | 'genre' | 'key_field' | 'release' | string;
 
@@ -40,11 +41,13 @@ function MoviesContent() {
   const searchParams = useSearchParams();
   const filterSignature = searchParams.get('filter');
   const queryTag = searchParams.get('tag');
+  const queryRecent = searchParams.get('recent') === '1';
 
   const PAGE_SIZE = 36;
   const [sortKey, setSortKey] = useState<SortKey>('title');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
   const [ratingRange, setRatingRange] = useState<[number, number]>([1, 5]);
+  const [recentlyAddedOnly, setRecentlyAddedOnly] = useState(false);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
@@ -89,7 +92,10 @@ function MoviesContent() {
             setSelectedTags([]);
           }
           if (savedState.searchQuery !== undefined) setSearchQuery(savedState.searchQuery);
+          setRecentlyAddedOnly(Boolean(savedState.recentlyAddedOnly));
         }
+      } else {
+        setRecentlyAddedOnly(false);
       }
     } catch (e) {
       console.error('Failed to load filter state from sessionStorage:', e);
@@ -102,6 +108,12 @@ function MoviesContent() {
     setIsInitialized(true);
   }, [queryTag, databaseState.activeId]);
 
+  useEffect(() => {
+    if (queryRecent) {
+      setRecentlyAddedOnly(true);
+    }
+  }, [queryRecent]);
+
   // Save filter/sort state to sessionStorage when changed
   useEffect(() => {
     if (!isInitialized) return;
@@ -111,6 +123,7 @@ function MoviesContent() {
         sortKey,
         sortOrder,
         ratingRange,
+        recentlyAddedOnly,
         selectedTags,
         searchQuery,
       };
@@ -118,24 +131,25 @@ function MoviesContent() {
     } catch (e) {
       console.error('Failed to save filter state to sessionStorage:', e);
     }
-  }, [sortKey, sortOrder, ratingRange, selectedTags, searchQuery, isInitialized, databaseState.activeId]);
+  }, [sortKey, sortOrder, ratingRange, recentlyAddedOnly, selectedTags, searchQuery, isInitialized, databaseState.activeId]);
 
   // Reset filters and URL query parameters when active database changes
   const prevActiveDbRef = React.useRef(databaseState.activeId);
   useEffect(() => {
     if (prevActiveDbRef.current && databaseState.activeId && prevActiveDbRef.current !== databaseState.activeId) {
       setRatingRange([1, 5]);
+      setRecentlyAddedOnly(false);
       setSelectedTags([]);
       setSearchQuery('');
       try {
         sessionStorage.removeItem('movie_manager_movies_page_state');
       } catch (e) {}
-      if (filterSignature || queryTag) {
+      if (filterSignature || queryTag || queryRecent) {
         router.replace('/movies');
       }
     }
     prevActiveDbRef.current = databaseState.activeId;
-  }, [databaseState.activeId, filterSignature, queryTag, router]);
+  }, [databaseState.activeId, filterSignature, queryTag, queryRecent, router]);
 
   const keyFields = settings?.key_fields || [];
   const keyFieldId = keyFields.length > 0 ? keyFields[0] : 'genre';
@@ -171,6 +185,18 @@ function MoviesContent() {
       prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
     );
   }, []);
+
+  const toggleRecentlyAdded = React.useCallback(() => {
+    const next = !recentlyAddedOnly;
+    setRecentlyAddedOnly(next);
+    if (!next && queryRecent) {
+      const params = new URLSearchParams();
+      if (filterSignature) params.set('filter', filterSignature);
+      if (queryTag) params.set('tag', queryTag);
+      const qs = params.toString();
+      router.replace(qs ? `/movies?${qs}` : '/movies');
+    }
+  }, [recentlyAddedOnly, queryRecent, filterSignature, queryTag, router]);
 
   useEffect(() => {
     setHeaderFilterText(filterText);
@@ -250,6 +276,12 @@ function MoviesContent() {
         group.some((m) => m.rating >= ratingRange[0] && m.rating <= ratingRange[1])
       );
     }
+    if (recentlyAddedOnly) {
+      const nowMs = Date.now();
+      result = result.filter((group) =>
+        group.some((m) => isRecentlyAddedMovie(m, nowMs))
+      );
+    }
     if (selectedTags.length > 0) {
       result = result.filter((group) => {
         const info = groupDataMap.get(group[0].id);
@@ -286,7 +318,7 @@ function MoviesContent() {
       });
     }
     return result;
-  }, [movieGroups, filterValues, ratingRange, selectedTags, groupDataMap, searchQuery, settings]);
+  }, [movieGroups, filterValues, ratingRange, recentlyAddedOnly, selectedTags, groupDataMap, searchQuery, settings]);
 
   const sortedGroups = useMemo(() => {
     return [...filteredGroups].sort((groupA, groupB) => {
@@ -357,7 +389,7 @@ function MoviesContent() {
   // Reset pagination when filter/sort conditions change
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
-  }, [filterSignature, ratingRange, selectedTags, sortKey, sortOrder, searchQuery]);
+  }, [filterSignature, ratingRange, recentlyAddedOnly, selectedTags, sortKey, sortOrder, searchQuery]);
 
   // Infinite scroll observer: load next batch when scrolling near bottom
   useEffect(() => {
@@ -429,13 +461,14 @@ function MoviesContent() {
   const isRatingFiltered = ratingRange[0] > 1 || ratingRange[1] < 5;
 
   const hasActiveFilters =
-    selectedTags.length > 0 || isRatingFiltered || searchQuery.trim() !== '';
+    selectedTags.length > 0 || isRatingFiltered || recentlyAddedOnly || searchQuery.trim() !== '';
 
   const resetAllFilters = () => {
     setSelectedTags([]);
     setRatingRange([1, 5]);
+    setRecentlyAddedOnly(false);
     setSearchQuery('');
-    if (queryTag) {
+    if (queryTag || queryRecent) {
       const params = new URLSearchParams();
       if (filterSignature) params.set('filter', filterSignature);
       const qs = params.toString();
@@ -484,6 +517,12 @@ function MoviesContent() {
             <RatingRangeFilter
               value={ratingRange}
               onChange={setRatingRange}
+            />
+
+            {/* Recently Added Filter Toggle Button (24h) */}
+            <RecentlyAddedFilterButton
+              active={recentlyAddedOnly}
+              onToggle={toggleRecentlyAdded}
             />
 
             {/* Clear All Filters Button (inline when active) */}
