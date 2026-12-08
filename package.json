@@ -1,6 +1,6 @@
 {
   "name": "movie-album",
-  "version": "1.4.5",
+  "version": "1.4.6",
   "description": "movieAlbum Desktop App",
   "author": "Web Studio Tokotan",
   "main": "dist-electron/main.js",

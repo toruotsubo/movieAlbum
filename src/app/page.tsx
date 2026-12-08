@@ -3,7 +3,7 @@
 import React, { useState, useEffect, Suspense } from 'react';
 import { useApp } from '@/components/AppProvider';
 import { RatingStars } from '@/components/RatingStars';
-import { formatMediaUrl, getKeyFieldLabel } from '@/lib/utils';
+import { formatMediaUrl, getKeyFieldLabel, getSplitValues, isRecentlyAddedMovie } from '@/lib/utils';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowUpDown, Film, Edit, Tag, X, Search, RotateCcw } from 'lucide-react';
 import { clsx } from 'clsx';
@@ -11,6 +11,7 @@ import { KeyItemGroup } from '@/lib/types';
 import { useFocusTrap } from '@/lib/useFocusTrap';
 import { TagFilterPopover } from '@/components/TagFilterPopover';
 import { RatingRangeFilter } from '@/components/RatingRangeFilter';
+import { RecentlyAddedFilterButton } from '@/components/RecentlyAddedFilterButton';
 
 function KeyItemsContent() {
   const {
@@ -37,6 +38,7 @@ function KeyItemsContent() {
 
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
   const [ratingRange, setRatingRange] = useState<[number, number]>([1, 5]);
+  const [recentlyAddedOnly, setRecentlyAddedOnly] = useState(false);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isTextListModalOpen, setIsTextListModalOpen] = useState(false);
@@ -107,10 +109,12 @@ function KeyItemsContent() {
             setSelectedTags([]);
           }
           if (savedState.searchQuery !== undefined) setSearchQuery(savedState.searchQuery);
+          setRecentlyAddedOnly(Boolean(savedState.recentlyAddedOnly));
         }
       } else {
         setSelectedTags([]);
         setRatingRange([1, 5]);
+        setRecentlyAddedOnly(false);
         setSearchQuery('');
         setSortOrder('asc');
       }
@@ -129,6 +133,7 @@ function KeyItemsContent() {
         dbId: databaseState.activeId,
         sortOrder,
         ratingRange,
+        recentlyAddedOnly,
         selectedTags,
         searchQuery,
       };
@@ -136,7 +141,7 @@ function KeyItemsContent() {
     } catch (e) {
       console.error('Failed to save filter state to sessionStorage:', e);
     }
-  }, [sortOrder, ratingRange, selectedTags, searchQuery, isInitialized, databaseState.activeId, activeKeyField]);
+  }, [sortOrder, ratingRange, recentlyAddedOnly, selectedTags, searchQuery, isInitialized, databaseState.activeId, activeKeyField]);
 
   // Reset filters when active database changes
   const prevActiveDbRef = React.useRef(databaseState.activeId);
@@ -144,6 +149,7 @@ function KeyItemsContent() {
     if (prevActiveDbRef.current && databaseState.activeId && prevActiveDbRef.current !== databaseState.activeId) {
       setSelectedTags([]);
       setRatingRange([1, 5]);
+      setRecentlyAddedOnly(false);
       setSearchQuery('');
     }
     prevActiveDbRef.current = databaseState.activeId;
@@ -168,6 +174,21 @@ function KeyItemsContent() {
       setOnRemoveHeaderTag(null);
     };
   }, [toggleTag, setOnRemoveHeaderTag]);
+
+  const recentCountBySignature = React.useMemo(() => {
+    if (!recentlyAddedOnly) return null;
+    const nowMs = Date.now();
+    const counts = new Map<string, number>();
+    for (const movie of movies) {
+      if (!isRecentlyAddedMovie(movie, nowMs)) continue;
+      const values = getSplitValues((movie as any)[activeKeyField]);
+      for (const val of values) {
+        const signature = JSON.stringify({ [activeKeyField]: val });
+        counts.set(signature, (counts.get(signature) || 0) + 1);
+      }
+    }
+    return counts;
+  }, [recentlyAddedOnly, movies, activeKeyField]);
 
   const loading = appLoading || groupsLoading;
 
@@ -206,16 +227,20 @@ function KeyItemsContent() {
   const isRatingFiltered = ratingRange[0] > 1 || ratingRange[1] < 5;
 
   const hasActiveFilters =
-    selectedTags.length > 0 || isRatingFiltered || searchQuery.trim() !== '';
+    selectedTags.length > 0 || isRatingFiltered || recentlyAddedOnly || searchQuery.trim() !== '';
 
   const resetAllFilters = () => {
     setSelectedTags([]);
     setRatingRange([1, 5]);
+    setRecentlyAddedOnly(false);
     setSearchQuery('');
   };
 
   const filteredGroups = keyGroups.filter((g) => {
     if (g.rating < ratingRange[0] || g.rating > ratingRange[1]) {
+      return false;
+    }
+    if (recentCountBySignature !== null && !recentCountBySignature.has(g.key_signature)) {
       return false;
     }
     if (selectedTags.length > 0) {
@@ -255,6 +280,9 @@ function KeyItemsContent() {
   const handleRowClick = (group: KeyItemGroup) => {
     const params = new URLSearchParams();
     params.set('filter', group.key_signature);
+    if (recentlyAddedOnly) {
+      params.set('recent', '1');
+    }
     router.push(`/movies?${params.toString()}`);
   };
 
@@ -300,6 +328,12 @@ function KeyItemsContent() {
               <RatingRangeFilter
                 value={ratingRange}
                 onChange={setRatingRange}
+              />
+
+              {/* Recently Added Filter Toggle Button (24h) */}
+              <RecentlyAddedFilterButton
+                active={recentlyAddedOnly}
+                onToggle={() => setRecentlyAddedOnly((prev) => !prev)}
               />
 
               {/* Clear All Filters Button (inline when active) */}
@@ -409,7 +443,12 @@ function KeyItemsContent() {
 
                   {/* Badge count */}
                   <div className="absolute top-3 right-3 px-3 py-1 rounded-full bg-slate-950/60 backdrop-blur-md text-xs font-semibold text-blue-300 border border-blue-500/30 shadow-sm z-10 select-none">
-                    {t('key_list_movies_count', { count: group.movie_count })}
+                    {t('key_list_movies_count', {
+                      count:
+                        recentCountBySignature !== null
+                          ? (recentCountBySignature.get(group.key_signature) ?? 0)
+                          : group.movie_count,
+                    })}
                   </div>
                 </div>
 

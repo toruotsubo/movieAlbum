@@ -115,6 +115,7 @@ function getKanaForCast(cast, castKana, targetCastVal) {
   }
   return null;
 }
+var RECENTLY_ADDED_WINDOW_MS = 24 * 60 * 60 * 1e3;
 
 // electron/db/index.ts
 var jsonDb = null;
