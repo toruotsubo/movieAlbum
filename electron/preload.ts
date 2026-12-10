@@ -14,10 +14,14 @@ import {
 export const api = {
   getPathForFile: (file: File): string => {
     try {
-      return webUtils.getPathForFile(file);
+      const resolvedPath = webUtils.getPathForFile(file);
+      if (resolvedPath) {
+        ipcRenderer.sendSync('app:registerDroppedFile', resolvedPath);
+      }
+      return resolvedPath;
     } catch (err) {
-      console.warn('webUtils.getPathForFile failed, falling back to file.path:', err);
-      return (file as any).path || '';
+      console.warn('webUtils.getPathForFile failed:', err);
+      return '';
     }
   },
 

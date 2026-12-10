@@ -15,6 +15,43 @@ import {
   DatabaseState,
 } from '../../src/lib/types';
 import { getSplitValues, getKanaForCast } from '../../src/lib/utils';
+import {
+  isUnsafeObjectKey,
+  normalizeComparablePath,
+  sanitizeCreateMovieInput,
+  sanitizeRating,
+  sanitizeSettingsInput,
+  sanitizeUpdateMovieInput,
+  validateDatabaseFilename,
+} from '../security';
+
+const ALLOWED_KEY_GROUP_FIELDS = new Set([
+  'title',
+  'rating',
+  'genre',
+  'cast',
+  'release_year',
+  'release_date',
+  'custom_field_1',
+  'custom_field_2',
+  'custom_field_3',
+]);
+
+function getThumbnailsDir(): string {
+  return path.join(app.getPath('userData'), 'thumbnails');
+}
+
+function createSafeRecord<T>(source?: Record<string, T> | null): Record<string, T> {
+  const safe: Record<string, T> = Object.create(null);
+  if (source && typeof source === 'object') {
+    for (const [k, v] of Object.entries(source)) {
+      if (!isUnsafeObjectKey(k)) {
+        safe[k] = v;
+      }
+    }
+  }
+  return safe;
+}
 
 interface JsonDatabaseSchema {
   settings: AppSettings;
@@ -60,7 +97,19 @@ function loadManifest(): DatabaseManifest {
     try {
       const data = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
       if (data && Array.isArray(data.databases) && data.databases.length > 0) {
-        return data as DatabaseManifest;
+        const validDatabases = data.databases.filter(
+          (d: any) =>
+            d &&
+            typeof d.id === 'string' &&
+            typeof d.name === 'string' &&
+            validateDatabaseFilename(d.filename, dbDir) !== null
+        );
+        if (validDatabases.length > 0) {
+          return {
+            activeId: typeof data.activeId === 'string' ? data.activeId : validDatabases[0].id,
+            databases: validDatabases,
+          } as DatabaseManifest;
+        }
       }
     } catch (err) {
       console.error('Failed to parse databases.json, recreating manifest:', err);
@@ -177,8 +226,8 @@ function loadDatabaseFile(filePath: string, defaultName: string): JsonDatabaseSc
   if (!Array.isArray(loadedDb.settings.autocomplete_fields)) {
     loadedDb.settings.autocomplete_fields = [];
   }
-  if (!loadedDb.keyRatings) loadedDb.keyRatings = {};
-  if (!loadedDb.keyTags) loadedDb.keyTags = {};
+  loadedDb.keyRatings = createSafeRecord<number>(loadedDb.keyRatings);
+  loadedDb.keyTags = createSafeRecord<string>(loadedDb.keyTags);
 
   return loadedDb;
 }
@@ -192,8 +241,14 @@ export function initDatabase() {
     saveManifest(manifest);
   }
 
+  const dbDir = getDbDir();
+  const safePath = validateDatabaseFilename(activeMeta.filename, dbDir);
+  if (!safePath) {
+    throw new Error(`Invalid database filename: ${activeMeta.filename}`);
+  }
+
   currentDbId = activeMeta.id;
-  currentDbFilePath = path.join(getDbDir(), activeMeta.filename);
+  currentDbFilePath = safePath;
   jsonDb = loadDatabaseFile(currentDbFilePath, activeMeta.name);
   saveDatabase();
 
@@ -236,10 +291,18 @@ export function getDatabaseState(): DatabaseState {
 }
 
 export function switchDatabase(id: string): { state: DatabaseState; settings: AppSettings } {
+  if (typeof id !== 'string' || !id.trim()) {
+    throw new Error('Invalid database id');
+  }
   const manifest = loadManifest();
   const targetMeta = manifest.databases.find((d) => d.id === id);
   if (!targetMeta) {
     throw new Error(`Database with id ${id} not found`);
+  }
+
+  const safePath = validateDatabaseFilename(targetMeta.filename, getDbDir());
+  if (!safePath) {
+    throw new Error(`Invalid database filename for id ${id}`);
   }
 
   // Save current database before switching
@@ -249,7 +312,7 @@ export function switchDatabase(id: string): { state: DatabaseState; settings: Ap
   saveManifest(manifest);
 
   currentDbId = targetMeta.id;
-  currentDbFilePath = path.join(getDbDir(), targetMeta.filename);
+  currentDbFilePath = safePath;
   jsonDb = loadDatabaseFile(currentDbFilePath, targetMeta.name);
   saveDatabase();
 
@@ -265,9 +328,13 @@ export function createDatabase(nameInput?: string): { state: DatabaseState; sett
   const manifest = loadManifest();
   const numStr = getNextDatabaseNumber(manifest);
   const id = `db_${numStr}`;
-  const name = nameInput?.trim() || `設定ファイル_${numStr}`;
+  const trimmedName = typeof nameInput === 'string' ? nameInput.trim().slice(0, 100) : '';
+  const name = trimmedName || `設定ファイル_${numStr}`;
   const filename = `${id}.json`;
-  const filePath = path.join(getDbDir(), filename);
+  const filePath = validateDatabaseFilename(filename, getDbDir());
+  if (!filePath) {
+    throw new Error('Failed to resolve safe database path');
+  }
 
   const newDb: JsonDatabaseSchema = {
     settings: {
@@ -275,8 +342,8 @@ export function createDatabase(nameInput?: string): { state: DatabaseState; sett
       database_name: name,
     },
     movies: [],
-    keyRatings: {},
-    keyTags: {},
+    keyRatings: createSafeRecord<number>(),
+    keyTags: createSafeRecord<string>(),
   };
 
   fs.writeFileSync(filePath, JSON.stringify(newDb, null, 2), 'utf-8');
@@ -308,10 +375,14 @@ export function duplicateDatabase(nameInput?: string): { state: DatabaseState; s
   const numStr = getNextDatabaseNumber(manifest);
   const id = `db_${numStr}`;
   const filename = `${id}.json`;
-  const filePath = path.join(getDbDir(), filename);
+  const filePath = validateDatabaseFilename(filename, getDbDir());
+  if (!filePath) {
+    throw new Error('Failed to resolve safe database path');
+  }
 
   const sourceName = jsonDb!.settings.database_name || '設定ファイル_00';
-  const finalName = nameInput?.trim() || `${sourceName}_copy`;
+  const trimmedName = typeof nameInput === 'string' ? nameInput.trim().slice(0, 100) : '';
+  const finalName = trimmedName || `${sourceName}_copy`;
 
   const duplicatedDb: JsonDatabaseSchema = {
     settings: {
@@ -319,8 +390,8 @@ export function duplicateDatabase(nameInput?: string): { state: DatabaseState; s
       database_name: finalName,
     },
     movies: JSON.parse(JSON.stringify(jsonDb!.movies || [])),
-    keyRatings: JSON.parse(JSON.stringify(jsonDb!.keyRatings || {})),
-    keyTags: JSON.parse(JSON.stringify(jsonDb!.keyTags || {})),
+    keyRatings: createSafeRecord<number>(JSON.parse(JSON.stringify(jsonDb!.keyRatings || {}))),
+    keyTags: createSafeRecord<string>(JSON.parse(JSON.stringify(jsonDb!.keyTags || {}))),
   };
 
   fs.writeFileSync(filePath, JSON.stringify(duplicatedDb, null, 2), 'utf-8');
@@ -345,6 +416,9 @@ export function duplicateDatabase(nameInput?: string): { state: DatabaseState; s
 }
 
 export function deleteDatabase(id: string): { state: DatabaseState; settings: AppSettings } {
+  if (typeof id !== 'string' || !id.trim()) {
+    throw new Error('Invalid database id');
+  }
   const manifest = loadManifest();
   if (manifest.databases.length <= 1) {
     throw new Error('Cannot delete the only database');
@@ -355,8 +429,12 @@ export function deleteDatabase(id: string): { state: DatabaseState; settings: Ap
     throw new Error(`Database with id ${id} not found`);
   }
 
+  const dbDir = getDbDir();
   const target = manifest.databases[targetIdx];
-  const targetFilePath = path.join(getDbDir(), target.filename);
+  const targetFilePath = validateDatabaseFilename(target.filename, dbDir);
+  if (!targetFilePath) {
+    throw new Error(`Invalid database filename for id ${id}`);
+  }
   const targetBakPath = `${targetFilePath}.bak`;
 
   try {
@@ -369,11 +447,15 @@ export function deleteDatabase(id: string): { state: DatabaseState; settings: Ap
   manifest.databases.splice(targetIdx, 1);
   // 要件: 現在選択中のデータベースファイルが消去され、最初のデータベースファイルが選択される
   const firstDb = manifest.databases[0];
+  const firstDbPath = validateDatabaseFilename(firstDb.filename, dbDir);
+  if (!firstDbPath) {
+    throw new Error(`Invalid database filename for id ${firstDb.id}`);
+  }
   manifest.activeId = firstDb.id;
   saveManifest(manifest);
 
   currentDbId = firstDb.id;
-  currentDbFilePath = path.join(getDbDir(), firstDb.filename);
+  currentDbFilePath = firstDbPath;
   jsonDb = loadDatabaseFile(currentDbFilePath, firstDb.name);
   saveDatabase();
 
@@ -478,9 +560,10 @@ export function getAppSettings(): AppSettings {
   return jsonDb!.settings;
 }
 
-export function saveAppSettings(input: SaveSettingsInput): AppSettings {
+export function saveAppSettings(rawInput: SaveSettingsInput): AppSettings {
   if (!jsonDb) initDatabase();
 
+  const input = sanitizeSettingsInput(rawInput);
   const newDatabaseName = input.database_name !== undefined ? input.database_name.trim() : jsonDb!.settings.database_name;
 
   if (newDatabaseName) {
@@ -499,6 +582,7 @@ export function saveAppSettings(input: SaveSettingsInput): AppSettings {
   jsonDb!.settings = {
     ...jsonDb!.settings,
     ...input,
+    id: jsonDb!.settings.id,
     database_name: newDatabaseName,
     is_initialized: input.is_initialized !== undefined ? input.is_initialized : jsonDb!.settings.is_initialized,
     genre_label: input.genre_label !== undefined ? input.genre_label : jsonDb!.settings.genre_label || null,
@@ -550,11 +634,22 @@ export function getMovieById(id: number): Movie | null {
 
 export function getMovieByFilePath(filePath: string): Movie | null {
   if (!jsonDb) initDatabase();
-  return jsonDb!.movies.find((m) => m.file_path === filePath) || null;
+  if (typeof filePath !== 'string' || !filePath) return null;
+  const targetNorm = normalizeComparablePath(filePath);
+  return (
+    jsonDb!.movies.find(
+      (m) => m.file_path === filePath || (m.file_path && normalizeComparablePath(m.file_path) === targetNorm)
+    ) || null
+  );
 }
 
-export function addMovie(movie: CreateMovieInput): Movie {
+export function isRegisteredMoviePath(filePath: string): boolean {
+  return getMovieByFilePath(filePath) !== null;
+}
+
+export function addMovie(rawMovie: CreateMovieInput): Movie {
   if (!jsonDb) initDatabase();
+  const movie = sanitizeCreateMovieInput(rawMovie, getThumbnailsDir());
   const existing = getMovieByFilePath(movie.file_path);
   if (existing) {
     return updateMovie({ ...movie, id: existing.id });
@@ -575,7 +670,7 @@ export function addMovie(movie: CreateMovieInput): Movie {
     cast_kana: movie.cast_kana || null,
     release_year: movie.release_year || null,
     release_date: movie.release_date || null,
-    rating: movie.rating !== undefined ? movie.rating : 3,
+    rating: sanitizeRating(movie.rating, 3),
     comment: movie.comment || null,
     tags: movie.tags || null,
     custom_field_1: movie.custom_field_1 || null,
@@ -599,8 +694,9 @@ export function addMovie(movie: CreateMovieInput): Movie {
   return newMovie;
 }
 
-export function updateMovie(movie: UpdateMovieInput): Movie {
+export function updateMovie(rawMovie: UpdateMovieInput): Movie {
   if (!jsonDb) initDatabase();
+  const movie = sanitizeUpdateMovieInput(rawMovie, getThumbnailsDir());
   const index = jsonDb!.movies.findIndex((m) => m.id === movie.id);
   if (index === -1) throw new Error(`Movie with id ${movie.id} not found.`);
 
@@ -608,6 +704,8 @@ export function updateMovie(movie: UpdateMovieInput): Movie {
   const updatedMovie: Movie = {
     ...jsonDb!.movies[index],
     ...movie,
+    id: oldMovie.id,
+    created_at: oldMovie.created_at,
     updated_at: new Date().toISOString(),
   };
 
@@ -619,6 +717,7 @@ export function updateMovie(movie: UpdateMovieInput): Movie {
 
 export function deleteMovie(id: number): boolean {
   if (!jsonDb) initDatabase();
+  if (typeof id !== 'number' || !Number.isInteger(id)) return false;
   const index = jsonDb!.movies.findIndex((m) => m.id === id);
   if (index !== -1) {
     for (const m of jsonDb!.movies) {
@@ -637,10 +736,13 @@ export function deleteMovie(id: number): boolean {
 
 export function updateMovieRating(id: number, rating: number): Movie {
   if (!jsonDb) initDatabase();
+  if (typeof id !== 'number' || !Number.isInteger(id)) {
+    throw new Error('Invalid movie id');
+  }
   const movie = jsonDb!.movies.find((m) => m.id === id);
   if (!movie) throw new Error(`Movie with id ${id} not found.`);
 
-  movie.rating = rating;
+  movie.rating = sanitizeRating(rating, movie.rating || 3);
   movie.updated_at = new Date().toISOString();
   saveDatabase();
   return movie;
@@ -649,7 +751,10 @@ export function updateMovieRating(id: number, rating: number): Movie {
 // === Key Items Helpers ===
 export function getKeyItemGroups(field?: string): KeyItemGroup[] {
   const settings = getAppSettings();
-  const keyFields = field ? [field] : settings.key_fields;
+  const keyFields =
+    typeof field === 'string' && ALLOWED_KEY_GROUP_FIELDS.has(field)
+      ? [field]
+      : settings.key_fields;
   const movies = getAllMovies();
 
   if (!keyFields || keyFields.length === 0) return [];
@@ -673,7 +778,10 @@ export function getKeyItemGroups(field?: string): KeyItemGroup[] {
     const sortedMovies = [...group.movies].sort((a, b) => b.rating - a.rating);
     const topMovie = sortedMovies.find((m) => m.summary_image_path) || sortedMovies[0];
 
-    const groupRating = jsonDb!.keyRatings[signature] !== undefined ? jsonDb!.keyRatings[signature] : 3;
+    const hasRating =
+      !isUnsafeObjectKey(signature) &&
+      Object.prototype.hasOwnProperty.call(jsonDb!.keyRatings, signature);
+    const groupRating = hasRating ? jsonDb!.keyRatings[signature] : 3;
 
     let sortKey = Object.values(group.keyValues).join(' / ');
     if (keyFields.includes('cast')) {
@@ -693,7 +801,11 @@ export function getKeyItemGroups(field?: string): KeyItemGroup[] {
       }
     }
 
-    const tags = jsonDb!.keyTags && jsonDb!.keyTags[signature] ? jsonDb!.keyTags[signature] : null;
+    const hasTags =
+      !isUnsafeObjectKey(signature) &&
+      jsonDb!.keyTags &&
+      Object.prototype.hasOwnProperty.call(jsonDb!.keyTags, signature);
+    const tags = hasTags && jsonDb!.keyTags[signature] ? jsonDb!.keyTags[signature] : null;
 
     result.push({
       key_signature: signature,
@@ -711,33 +823,50 @@ export function getKeyItemGroups(field?: string): KeyItemGroup[] {
 
 export function updateKeyItemRating(key_signature: string, rating: number): void {
   if (!jsonDb) initDatabase();
-  jsonDb!.keyRatings[key_signature] = rating;
+  if (isUnsafeObjectKey(key_signature) || key_signature.length > 4000) {
+    throw new Error('Invalid key_signature');
+  }
+  jsonDb!.keyRatings[key_signature] = sanitizeRating(rating, 3);
   saveDatabase();
 }
 
 export function updateKeyItemDetails(input: UpdateKeyItemInput): void {
   if (!jsonDb) initDatabase();
-  if (!jsonDb!.keyTags) jsonDb!.keyTags = {};
-  if (!jsonDb!.keyRatings) jsonDb!.keyRatings = {};
+  if (!input || typeof input !== 'object') {
+    throw new Error('Invalid key item input');
+  }
+  if (!jsonDb!.keyTags) jsonDb!.keyTags = createSafeRecord<string>();
+  if (!jsonDb!.keyRatings) jsonDb!.keyRatings = createSafeRecord<number>();
 
   const { key_signature, cast_kana, tags, rating } = input;
+  if (isUnsafeObjectKey(key_signature) || key_signature.length > 4000) {
+    throw new Error('Invalid key_signature');
+  }
+
   if (tags !== undefined) {
-    jsonDb!.keyTags[key_signature] = tags || '';
+    const safeTags = typeof tags === 'string' ? tags.slice(0, 2000) : '';
+    jsonDb!.keyTags[key_signature] = safeTags;
   }
   if (rating !== undefined) {
-    jsonDb!.keyRatings[key_signature] = rating;
+    jsonDb!.keyRatings[key_signature] = sanitizeRating(rating, 3);
   }
 
   if (cast_kana !== undefined) {
+    const safeCastKana = typeof cast_kana === 'string' ? cast_kana.slice(0, 1000) : null;
     const movies = jsonDb!.movies;
 
     let targetCastVal: string | null = null;
     let matchFields: string[] = ['cast'];
     try {
       const parsedKeyValues = JSON.parse(key_signature);
-      if (parsedKeyValues && typeof parsedKeyValues === 'object') {
-        matchFields = Object.keys(parsedKeyValues);
-        if (parsedKeyValues.cast) {
+      if (parsedKeyValues && typeof parsedKeyValues === 'object' && !Array.isArray(parsedKeyValues)) {
+        const filteredFields = Object.keys(parsedKeyValues).filter((k) =>
+          ALLOWED_KEY_GROUP_FIELDS.has(k)
+        );
+        if (filteredFields.length > 0) {
+          matchFields = filteredFields;
+        }
+        if (typeof parsedKeyValues.cast === 'string') {
           targetCastVal = parsedKeyValues.cast;
         }
       }
@@ -760,13 +889,13 @@ export function updateKeyItemDetails(input: UpdateKeyItemInput): void {
               const lastKana = updatedKanaSplits.length > 0 ? updatedKanaSplits[updatedKanaSplits.length - 1] : '';
               updatedKanaSplits.push(lastKana);
             }
-            updatedKanaSplits[idx] = cast_kana || '';
+            updatedKanaSplits[idx] = safeCastKana || '';
             movie.cast_kana = updatedKanaSplits.join(',');
           } else {
-            movie.cast_kana = cast_kana;
+            movie.cast_kana = safeCastKana;
           }
         } else {
-          movie.cast_kana = cast_kana;
+          movie.cast_kana = safeCastKana;
         }
 
         movie.updated_at = new Date().toISOString();
@@ -788,8 +917,8 @@ export function resetAllData(): AppSettings {
       database_name: currentDbName,
     },
     movies: [],
-    keyRatings: {},
-    keyTags: {},
+    keyRatings: createSafeRecord<number>(),
+    keyTags: createSafeRecord<string>(),
   };
 
   saveDatabase();

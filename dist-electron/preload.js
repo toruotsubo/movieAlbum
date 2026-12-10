@@ -27,10 +27,14 @@ var import_electron = require("electron");
 var api = {
   getPathForFile: (file) => {
     try {
-      return import_electron.webUtils.getPathForFile(file);
+      const resolvedPath = import_electron.webUtils.getPathForFile(file);
+      if (resolvedPath) {
+        import_electron.ipcRenderer.sendSync("app:registerDroppedFile", resolvedPath);
+      }
+      return resolvedPath;
     } catch (err) {
-      console.warn("webUtils.getPathForFile failed, falling back to file.path:", err);
-      return file.path || "";
+      console.warn("webUtils.getPathForFile failed:", err);
+      return "";
     }
   },
   getDatabaseState: () => import_electron.ipcRenderer.invoke("databases:getState"),

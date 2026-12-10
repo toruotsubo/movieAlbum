@@ -6,7 +6,7 @@ import { app } from 'electron';
  * Returns the path to the bundled FFmpeg executable.
  * Handles both development mode and packaged Electron app (extraResources / app.asar.unpacked).
  */
-export function getFFmpegPath(): string {
+export function getFFmpegPath(): string | null {
   try {
     // 1. Packaged app: check extraResources first (resources/ffmpeg/ffmpeg.exe)
     if (app?.isPackaged && process.resourcesPath) {
@@ -25,9 +25,13 @@ export function getFFmpegPath(): string {
       if (fs.existsSync(unpackedFallbackPath)) {
         return unpackedFallbackPath;
       }
+
+      // In packaged mode, do not fall back to arbitrary PATH binaries
+      console.error('Bundled FFmpeg binary was not found in packaged resources.');
+      return null;
     }
 
-    // 2. Development mode (or legacy packaged layout): resolve via ffmpeg-static
+    // 2. Development mode: resolve via ffmpeg-static
     let binaryPath: string | null = null;
 
     try {
@@ -39,20 +43,12 @@ export function getFFmpegPath(): string {
       // ffmpeg-static require failed
     }
 
-    if (binaryPath) {
-      // In packaged app, unpacked binaries reside in app.asar.unpacked
-      if (app?.isPackaged) {
-        binaryPath = binaryPath.replace('app.asar', 'app.asar.unpacked');
-      }
-
-      if (fs.existsSync(binaryPath)) {
-        return binaryPath;
-      }
+    if (binaryPath && fs.existsSync(binaryPath)) {
+      return binaryPath;
     }
   } catch (err) {
     console.warn('Failed to resolve ffmpeg-static path:', err);
   }
 
-  // System fallback if bundled binary is missing
-  return 'ffmpeg';
+  return null;
 }
