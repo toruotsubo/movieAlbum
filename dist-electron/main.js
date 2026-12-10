@@ -35,15 +35,15 @@ __export(main_exports, {
 });
 module.exports = __toCommonJS(main_exports);
 var import_electron3 = require("electron");
-var import_path4 = __toESM(require("path"));
-var import_fs4 = __toESM(require("fs"));
+var import_path5 = __toESM(require("path"));
+var import_fs5 = __toESM(require("fs"));
 var import_url = __toESM(require("url"));
 var import_stream = require("stream");
 var import_child_process2 = require("child_process");
 
 // electron/db/index.ts
-var import_path = __toESM(require("path"));
-var import_fs = __toESM(require("fs"));
+var import_path2 = __toESM(require("path"));
+var import_fs2 = __toESM(require("fs"));
 var import_electron = require("electron");
 
 // src/lib/types.ts
@@ -117,42 +117,488 @@ function getKanaForCast(cast, castKana, targetCastVal) {
 }
 var RECENTLY_ADDED_WINDOW_MS = 24 * 60 * 60 * 1e3;
 
+// electron/security.ts
+var import_path = __toESM(require("path"));
+var import_fs = __toESM(require("fs"));
+var ALLOWED_VIDEO_EXTENSIONS = /* @__PURE__ */ new Set([
+  ".mp4",
+  ".m4v",
+  ".mkv",
+  ".avi",
+  ".wmv",
+  ".mov",
+  ".flv",
+  ".webm",
+  ".mpg",
+  ".mpeg",
+  ".m2v",
+  ".3gp",
+  ".3g2",
+  ".ts",
+  ".mts",
+  ".m2ts",
+  ".vob",
+  ".ogv",
+  ".ogg",
+  ".rm",
+  ".rmvb",
+  ".asf",
+  ".divx",
+  ".f4v"
+]);
+var ALLOWED_THUMBNAIL_EXTENSIONS = /* @__PURE__ */ new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".gif"
+]);
+var ALLOWED_FIELD_IDS = /* @__PURE__ */ new Set([
+  "title",
+  "rating",
+  "genre",
+  "cast",
+  "release_year",
+  "release_date",
+  "custom_field_1",
+  "custom_field_2",
+  "custom_field_3"
+]);
+var ALLOWED_AUTOCOMPLETE_FIELDS = /* @__PURE__ */ new Set([
+  "genre",
+  "cast",
+  "release_year",
+  "release_date",
+  "custom_field_1",
+  "custom_field_2",
+  "custom_field_3"
+]);
+var ALLOWED_LANGUAGES = /* @__PURE__ */ new Set(["auto", "ja", "en", "zh-CN", "zh-TW"]);
+var ALLOWED_THEMES = /* @__PURE__ */ new Set(["dark", "light", "auto"]);
+var ALLOWED_EXTERNAL_HOSTS = /* @__PURE__ */ new Set([
+  "ffmpeg.org",
+  "www.ffmpeg.org",
+  "www.gyan.dev",
+  "gyan.dev",
+  "www.gnu.org"
+]);
+var UNSAFE_OBJECT_KEYS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
+var MAX_SUMMARY_IMAGE_BYTES = 10 * 1024 * 1024;
+var MAX_SUMMARY_BASE64_CHARS = 15 * 1024 * 1024;
+function isUnsafeObjectKey(key) {
+  return typeof key !== "string" || key.length === 0 || UNSAFE_OBJECT_KEYS.has(key);
+}
+function isUncOrDevicePath(filePath) {
+  return /^(\\\\|\/\/)/.test(filePath);
+}
+function normalizeComparablePath(filePath) {
+  const resolved = import_path.default.resolve(filePath);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+function startsWithDir(target, base) {
+  const normalizedBase = process.platform === "win32" ? base.toLowerCase() : base;
+  const normalizedTarget = process.platform === "win32" ? target.toLowerCase() : target;
+  const baseWithSep = normalizedBase.endsWith(import_path.default.sep) ? normalizedBase : normalizedBase + import_path.default.sep;
+  return normalizedTarget.startsWith(baseWithSep);
+}
+function isPathInsideDir(targetPath, baseDir) {
+  if (!targetPath || !baseDir || targetPath.includes("\0") || baseDir.includes("\0")) {
+    return false;
+  }
+  const resolvedBase = import_path.default.resolve(baseDir);
+  const resolvedTarget = import_path.default.resolve(targetPath);
+  if (!startsWithDir(resolvedTarget, resolvedBase)) {
+    return false;
+  }
+  try {
+    if (import_fs.default.existsSync(resolvedBase) && import_fs.default.existsSync(resolvedTarget)) {
+      const realBase = import_fs.default.realpathSync(resolvedBase);
+      const realTarget = import_fs.default.realpathSync(resolvedTarget);
+      if (!startsWithDir(realTarget, realBase)) {
+        return false;
+      }
+    }
+  } catch {
+  }
+  return true;
+}
+function validateExistingVideoFilePath(filePath) {
+  const normalized = validateVideoFilePathSyntax(filePath);
+  if (!normalized) return null;
+  try {
+    const stat = import_fs.default.statSync(normalized);
+    if (!stat.isFile()) return null;
+    return normalized;
+  } catch {
+    return null;
+  }
+}
+function validateVideoFilePathSyntax(filePath) {
+  if (typeof filePath !== "string") return null;
+  const trimmed = filePath.trim();
+  if (!trimmed || trimmed.includes("\0")) return null;
+  if (isUncOrDevicePath(trimmed)) return null;
+  if (!import_path.default.isAbsolute(trimmed)) return null;
+  const resolved = import_path.default.resolve(trimmed);
+  if (isUncOrDevicePath(resolved)) return null;
+  const ext = import_path.default.extname(resolved).toLowerCase();
+  if (!ALLOWED_VIDEO_EXTENSIONS.has(ext)) return null;
+  return resolved;
+}
+function toFFmpegFileInput(resolvedPath) {
+  return `file:${resolvedPath}`;
+}
+function getAllowedAppOrigin(isDev2) {
+  return isDev2 ? "http://localhost:3000" : "app://localhost";
+}
+function isAllowedAppUrl(targetUrl, isDev2) {
+  if (!targetUrl) return false;
+  try {
+    const parsed = new URL(targetUrl);
+    if (isDev2) {
+      return parsed.origin === "http://localhost:3000";
+    }
+    return parsed.protocol === "app:" && parsed.hostname === "localhost" && parsed.port === "";
+  } catch {
+    return false;
+  }
+}
+function assertValidIpcSender(event, isDev2) {
+  const senderUrl = event.senderFrame?.url;
+  if (!isAllowedAppUrl(senderUrl, isDev2)) {
+    throw new Error(`Unauthorized IPC sender origin: ${senderUrl || "unknown"}`);
+  }
+}
+function buildCspHeader(isDev2) {
+  const scriptSrc = isDev2 ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'" : "script-src 'self' 'unsafe-inline'";
+  const connectSrc = isDev2 ? "connect-src 'self' media: ws://localhost:3000 http://localhost:3000" : "connect-src 'self' media:";
+  return [
+    "default-src 'self'",
+    scriptSrc,
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self' data:",
+    "img-src 'self' media: data: blob:",
+    "media-src 'self' media: blob:",
+    connectSrc,
+    "object-src 'none'",
+    "base-uri 'self'",
+    "frame-ancestors 'none'",
+    "form-action 'self'"
+  ].join("; ");
+}
+function validateExternalUrl(targetUrl) {
+  if (typeof targetUrl !== "string") return null;
+  const trimmed = targetUrl.trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return null;
+    if (!ALLOWED_EXTERNAL_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+function validateDatabaseFilename(filename, dbDir) {
+  if (typeof filename !== "string") return null;
+  const trimmed = filename.trim();
+  if (!/^[a-zA-Z0-9_-]+\.json$/.test(trimmed)) return null;
+  if (trimmed === "databases.json") return null;
+  const fullPath = import_path.default.resolve(dbDir, trimmed);
+  if (!isPathInsideDir(fullPath, dbDir)) return null;
+  return fullPath;
+}
+function sanitizeNullableString(val, maxLength = 1e4) {
+  if (val === null || val === void 0) return null;
+  if (typeof val !== "string") return null;
+  return val.length > maxLength ? val.slice(0, maxLength) : val;
+}
+function sanitizeNullableNumber(val, min = 0, max = Number.MAX_SAFE_INTEGER) {
+  if (val === null || val === void 0 || val === "") return null;
+  if (typeof val !== "number" || !Number.isFinite(val)) return null;
+  if (val < min || val > max) return null;
+  return val;
+}
+function sanitizeRating(val, fallback = 3) {
+  if (typeof val !== "number" || !Number.isFinite(val)) return fallback;
+  return Math.min(5, Math.max(1, Math.round(val)));
+}
+function sanitizeThumbnailPath(val, thumbDir) {
+  if (val === null || val === void 0 || val === "") return null;
+  if (typeof val !== "string" || val.includes("\0")) return null;
+  const resolved = import_path.default.resolve(val);
+  const ext = import_path.default.extname(resolved).toLowerCase();
+  if (!ALLOWED_THUMBNAIL_EXTENSIONS.has(ext)) return null;
+  if (!isPathInsideDir(resolved, thumbDir)) return null;
+  return resolved;
+}
+function sanitizeSettingsInput(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return {};
+  }
+  const raw = input;
+  const clean = {};
+  if (typeof raw.is_initialized === "boolean") {
+    clean.is_initialized = raw.is_initialized;
+  }
+  if (raw.genre_label !== void 0) {
+    clean.genre_label = sanitizeNullableString(raw.genre_label, 100);
+  }
+  if (raw.cast_label !== void 0) {
+    clean.cast_label = sanitizeNullableString(raw.cast_label, 100);
+  }
+  if (raw.custom_field_1_name !== void 0) {
+    clean.custom_field_1_name = sanitizeNullableString(raw.custom_field_1_name, 100);
+  }
+  if (raw.custom_field_2_name !== void 0) {
+    clean.custom_field_2_name = sanitizeNullableString(raw.custom_field_2_name, 100);
+  }
+  if (raw.custom_field_3_name !== void 0) {
+    clean.custom_field_3_name = sanitizeNullableString(raw.custom_field_3_name, 100);
+  }
+  if (typeof raw.custom_field_1_display_in_list === "boolean") {
+    clean.custom_field_1_display_in_list = raw.custom_field_1_display_in_list;
+  }
+  if (typeof raw.custom_field_2_display_in_list === "boolean") {
+    clean.custom_field_2_display_in_list = raw.custom_field_2_display_in_list;
+  }
+  if (typeof raw.custom_field_3_display_in_list === "boolean") {
+    clean.custom_field_3_display_in_list = raw.custom_field_3_display_in_list;
+  }
+  if (Array.isArray(raw.key_fields)) {
+    const filtered = raw.key_fields.filter(
+      (f) => typeof f === "string" && ALLOWED_FIELD_IDS.has(f)
+    );
+    if (filtered.length > 0) {
+      clean.key_fields = Array.from(new Set(filtered));
+    }
+  }
+  if (Array.isArray(raw.field_order)) {
+    const filtered = raw.field_order.filter(
+      (f) => typeof f === "string" && ALLOWED_FIELD_IDS.has(f)
+    );
+    if (filtered.length > 0) {
+      clean.field_order = Array.from(new Set(filtered));
+    }
+  }
+  if (Array.isArray(raw.autocomplete_fields)) {
+    clean.autocomplete_fields = Array.from(
+      new Set(
+        raw.autocomplete_fields.filter(
+          (f) => typeof f === "string" && ALLOWED_AUTOCOMPLETE_FIELDS.has(f)
+        )
+      )
+    );
+  }
+  if (raw.language === null) {
+    clean.language = null;
+  } else if (typeof raw.language === "string" && ALLOWED_LANGUAGES.has(raw.language)) {
+    clean.language = raw.language;
+  }
+  if (raw.theme === null) {
+    clean.theme = null;
+  } else if (typeof raw.theme === "string" && ALLOWED_THEMES.has(raw.theme)) {
+    clean.theme = raw.theme;
+  }
+  if (typeof raw.database_name === "string") {
+    clean.database_name = raw.database_name.slice(0, 100);
+  }
+  return clean;
+}
+function sanitizeCreateMovieInput(input, thumbDir) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("INVALID_MOVIE_INPUT");
+  }
+  const raw = input;
+  const validPath = validateVideoFilePathSyntax(raw.file_path);
+  if (!validPath) {
+    throw new Error("INVALID_MOVIE_FILE_PATH");
+  }
+  const fileName = typeof raw.file_name === "string" && raw.file_name.trim() ? raw.file_name.trim().slice(0, 512) : import_path.default.basename(validPath);
+  const clean = {
+    file_path: validPath,
+    file_name: fileName
+  };
+  applyOptionalMovieFields(raw, clean, thumbDir);
+  return clean;
+}
+function sanitizeUpdateMovieInput(input, thumbDir) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("INVALID_MOVIE_INPUT");
+  }
+  const raw = input;
+  if (typeof raw.id !== "number" || !Number.isInteger(raw.id) || raw.id <= 0) {
+    throw new Error("INVALID_MOVIE_ID");
+  }
+  const clean = { id: raw.id };
+  if (raw.file_path !== void 0) {
+    const validPath = validateVideoFilePathSyntax(raw.file_path);
+    if (!validPath) {
+      throw new Error("INVALID_MOVIE_FILE_PATH");
+    }
+    clean.file_path = validPath;
+  }
+  if (typeof raw.file_name === "string" && raw.file_name.trim()) {
+    clean.file_name = raw.file_name.trim().slice(0, 512);
+  }
+  applyOptionalMovieFields(raw, clean, thumbDir);
+  return clean;
+}
+function applyOptionalMovieFields(raw, target, thumbDir) {
+  if (raw.summary_image_path !== void 0) {
+    target.summary_image_path = sanitizeThumbnailPath(raw.summary_image_path, thumbDir);
+  }
+  if (raw.timeline_image_path !== void 0) {
+    target.timeline_image_path = sanitizeThumbnailPath(raw.timeline_image_path, thumbDir);
+  }
+  if (raw.title !== void 0) target.title = sanitizeNullableString(raw.title, 500);
+  if (raw.genre !== void 0) target.genre = sanitizeNullableString(raw.genre, 500);
+  if (raw.cast !== void 0) target.cast = sanitizeNullableString(raw.cast, 1e3);
+  if (raw.cast_kana !== void 0) target.cast_kana = sanitizeNullableString(raw.cast_kana, 1e3);
+  if (raw.release_year !== void 0) {
+    const y = sanitizeNullableNumber(raw.release_year, 1800, 9999);
+    target.release_year = y !== null ? Math.trunc(y) : null;
+  }
+  if (raw.release_date !== void 0) {
+    target.release_date = sanitizeNullableString(raw.release_date, 32);
+  }
+  if (raw.rating !== void 0) {
+    target.rating = sanitizeRating(raw.rating, 3);
+  }
+  if (raw.comment !== void 0) target.comment = sanitizeNullableString(raw.comment, 2e4);
+  if (raw.tags !== void 0) target.tags = sanitizeNullableString(raw.tags, 2e3);
+  if (raw.custom_field_1 !== void 0) {
+    target.custom_field_1 = sanitizeNullableString(raw.custom_field_1, 1e3);
+  }
+  if (raw.custom_field_2 !== void 0) {
+    target.custom_field_2 = sanitizeNullableString(raw.custom_field_2, 1e3);
+  }
+  if (raw.custom_field_3 !== void 0) {
+    target.custom_field_3 = sanitizeNullableString(raw.custom_field_3, 1e3);
+  }
+  if (raw.duration !== void 0) {
+    target.duration = sanitizeNullableNumber(raw.duration, 0, 1e7);
+  }
+  if (raw.captured_time !== void 0) {
+    target.captured_time = sanitizeNullableNumber(raw.captured_time, 0, 1e7);
+  }
+  if (raw.width !== void 0) {
+    const w = sanitizeNullableNumber(raw.width, 0, 1e5);
+    target.width = w !== null ? Math.trunc(w) : null;
+  }
+  if (raw.height !== void 0) {
+    const h = sanitizeNullableNumber(raw.height, 0, 1e5);
+    target.height = h !== null ? Math.trunc(h) : null;
+  }
+  if (raw.frame_rate !== void 0) {
+    target.frame_rate = sanitizeNullableNumber(raw.frame_rate, 0, 1e4);
+  }
+  if (raw.file_size !== void 0) {
+    const s = sanitizeNullableNumber(raw.file_size, 0, Number.MAX_SAFE_INTEGER);
+    target.file_size = s !== null ? Math.trunc(s) : null;
+  }
+  if (typeof raw.is_grouped === "boolean") {
+    target.is_grouped = raw.is_grouped;
+  }
+  if (raw.parent_movie_id !== void 0) {
+    const pid = sanitizeNullableNumber(raw.parent_movie_id, 1, Number.MAX_SAFE_INTEGER);
+    target.parent_movie_id = pid !== null ? Math.trunc(pid) : null;
+  }
+}
+function validateAndDecodeSummaryImage(base64Data) {
+  if (typeof base64Data !== "string" || base64Data.length === 0) {
+    throw new Error("INVALID_IMAGE_DATA");
+  }
+  if (base64Data.length > MAX_SUMMARY_BASE64_CHARS) {
+    throw new Error("IMAGE_TOO_LARGE");
+  }
+  const dataUrlMatch = base64Data.match(/^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\s]+)$/);
+  if (!dataUrlMatch) {
+    throw new Error("UNSUPPORTED_IMAGE_FORMAT");
+  }
+  const cleanBase64 = dataUrlMatch[2].replace(/\s+/g, "");
+  const buffer = Buffer.from(cleanBase64, "base64");
+  if (buffer.length === 0 || buffer.length > MAX_SUMMARY_IMAGE_BYTES) {
+    throw new Error("IMAGE_TOO_LARGE");
+  }
+  const isPng = buffer.length >= 8 && buffer[0] === 137 && buffer[1] === 80 && buffer[2] === 78 && buffer[3] === 71 && buffer[4] === 13 && buffer[5] === 10 && buffer[6] === 26 && buffer[7] === 10;
+  const isJpeg = buffer.length >= 3 && buffer[0] === 255 && buffer[1] === 216 && buffer[2] === 255;
+  const isWebp = buffer.length >= 12 && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP";
+  if (isPng) return { buffer, ext: ".png" };
+  if (isJpeg) return { buffer, ext: ".jpg" };
+  if (isWebp) return { buffer, ext: ".webp" };
+  throw new Error("INVALID_IMAGE_SIGNATURE");
+}
+
 // electron/db/index.ts
+var ALLOWED_KEY_GROUP_FIELDS = /* @__PURE__ */ new Set([
+  "title",
+  "rating",
+  "genre",
+  "cast",
+  "release_year",
+  "release_date",
+  "custom_field_1",
+  "custom_field_2",
+  "custom_field_3"
+]);
+function getThumbnailsDir() {
+  return import_path2.default.join(import_electron.app.getPath("userData"), "thumbnails");
+}
+function createSafeRecord(source) {
+  const safe = /* @__PURE__ */ Object.create(null);
+  if (source && typeof source === "object") {
+    for (const [k, v] of Object.entries(source)) {
+      if (!isUnsafeObjectKey(k)) {
+        safe[k] = v;
+      }
+    }
+  }
+  return safe;
+}
 var jsonDb = null;
 var currentDbId = "";
 var currentDbFilePath = "";
 function getDbDir() {
   const userDataPath = import_electron.app.getPath("userData");
-  const dbDir = import_path.default.join(userDataPath, "db");
-  if (!import_fs.default.existsSync(dbDir)) {
-    import_fs.default.mkdirSync(dbDir, { recursive: true });
+  const dbDir = import_path2.default.join(userDataPath, "db");
+  if (!import_fs2.default.existsSync(dbDir)) {
+    import_fs2.default.mkdirSync(dbDir, { recursive: true });
   }
   return dbDir;
 }
 function getManifestPath() {
-  return import_path.default.join(getDbDir(), "databases.json");
+  return import_path2.default.join(getDbDir(), "databases.json");
 }
 function loadManifest() {
   const manifestPath = getManifestPath();
   const dbDir = getDbDir();
-  if (import_fs.default.existsSync(manifestPath)) {
+  if (import_fs2.default.existsSync(manifestPath)) {
     try {
-      const data = JSON.parse(import_fs.default.readFileSync(manifestPath, "utf-8"));
+      const data = JSON.parse(import_fs2.default.readFileSync(manifestPath, "utf-8"));
       if (data && Array.isArray(data.databases) && data.databases.length > 0) {
-        return data;
+        const validDatabases = data.databases.filter(
+          (d) => d && typeof d.id === "string" && typeof d.name === "string" && validateDatabaseFilename(d.filename, dbDir) !== null
+        );
+        if (validDatabases.length > 0) {
+          return {
+            activeId: typeof data.activeId === "string" ? data.activeId : validDatabases[0].id,
+            databases: validDatabases
+          };
+        }
       }
     } catch (err) {
       console.error("Failed to parse databases.json, recreating manifest:", err);
     }
   }
-  const legacyFilePath = import_path.default.join(dbDir, "movie_manager.json");
+  const legacyFilePath = import_path2.default.join(dbDir, "movie_manager.json");
   const initialId = "db_00";
   const initialName = "\u8A2D\u5B9A\u30D5\u30A1\u30A4\u30EB_00";
   const initialFilename = "db_00.json";
-  const targetInitialPath = import_path.default.join(dbDir, initialFilename);
-  if (import_fs.default.existsSync(legacyFilePath) && !import_fs.default.existsSync(targetInitialPath)) {
+  const targetInitialPath = import_path2.default.join(dbDir, initialFilename);
+  if (import_fs2.default.existsSync(legacyFilePath) && !import_fs2.default.existsSync(targetInitialPath)) {
     try {
-      import_fs.default.copyFileSync(legacyFilePath, targetInitialPath);
+      import_fs2.default.copyFileSync(legacyFilePath, targetInitialPath);
     } catch (e) {
       console.error("Failed to copy legacy movie_manager.json to db_00.json:", e);
     }
@@ -175,12 +621,12 @@ function saveManifest(manifest) {
   const manifestPath = getManifestPath();
   const tmpPath = `${manifestPath}.tmp`;
   try {
-    import_fs.default.writeFileSync(tmpPath, JSON.stringify(manifest, null, 2), "utf-8");
-    import_fs.default.renameSync(tmpPath, manifestPath);
+    import_fs2.default.writeFileSync(tmpPath, JSON.stringify(manifest, null, 2), "utf-8");
+    import_fs2.default.renameSync(tmpPath, manifestPath);
   } catch (err) {
     console.error("Failed to save databases manifest:", err);
     try {
-      import_fs.default.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
+      import_fs2.default.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
     } catch (directErr) {
       console.error("Direct manifest write failed:", directErr);
     }
@@ -206,15 +652,15 @@ function getNextDatabaseNumber(manifest) {
 }
 function loadDatabaseFile(filePath, defaultName) {
   let loadedDb = null;
-  if (import_fs.default.existsSync(filePath)) {
+  if (import_fs2.default.existsSync(filePath)) {
     try {
-      loadedDb = JSON.parse(import_fs.default.readFileSync(filePath, "utf-8"));
+      loadedDb = JSON.parse(import_fs2.default.readFileSync(filePath, "utf-8"));
     } catch (err) {
       console.error(`Failed to parse db file ${filePath}, attempting backup:`, err);
       const bakPath = `${filePath}.bak`;
-      if (import_fs.default.existsSync(bakPath)) {
+      if (import_fs2.default.existsSync(bakPath)) {
         try {
-          loadedDb = JSON.parse(import_fs.default.readFileSync(bakPath, "utf-8"));
+          loadedDb = JSON.parse(import_fs2.default.readFileSync(bakPath, "utf-8"));
           console.warn("Successfully recovered from backup:", bakPath);
         } catch (bakErr) {
           console.error("Failed to recover from backup:", bakErr);
@@ -245,8 +691,8 @@ function loadDatabaseFile(filePath, defaultName) {
   if (!Array.isArray(loadedDb.settings.autocomplete_fields)) {
     loadedDb.settings.autocomplete_fields = [];
   }
-  if (!loadedDb.keyRatings) loadedDb.keyRatings = {};
-  if (!loadedDb.keyTags) loadedDb.keyTags = {};
+  loadedDb.keyRatings = createSafeRecord(loadedDb.keyRatings);
+  loadedDb.keyTags = createSafeRecord(loadedDb.keyTags);
   return loadedDb;
 }
 function initDatabase() {
@@ -257,8 +703,13 @@ function initDatabase() {
     manifest.activeId = activeMeta.id;
     saveManifest(manifest);
   }
+  const dbDir = getDbDir();
+  const safePath = validateDatabaseFilename(activeMeta.filename, dbDir);
+  if (!safePath) {
+    throw new Error(`Invalid database filename: ${activeMeta.filename}`);
+  }
   currentDbId = activeMeta.id;
-  currentDbFilePath = import_path.default.join(getDbDir(), activeMeta.filename);
+  currentDbFilePath = safePath;
   jsonDb = loadDatabaseFile(currentDbFilePath, activeMeta.name);
   saveDatabase();
   console.log(`Database initialized: [${activeMeta.id}] ${activeMeta.name} at ${currentDbFilePath}`);
@@ -268,16 +719,16 @@ function saveDatabase() {
     const tmpFilePath = `${currentDbFilePath}.tmp`;
     const jsonStr = JSON.stringify(jsonDb, null, 2);
     try {
-      import_fs.default.writeFileSync(tmpFilePath, jsonStr, "utf-8");
-      import_fs.default.renameSync(tmpFilePath, currentDbFilePath);
+      import_fs2.default.writeFileSync(tmpFilePath, jsonStr, "utf-8");
+      import_fs2.default.renameSync(tmpFilePath, currentDbFilePath);
       try {
-        import_fs.default.copyFileSync(currentDbFilePath, `${currentDbFilePath}.bak`);
+        import_fs2.default.copyFileSync(currentDbFilePath, `${currentDbFilePath}.bak`);
       } catch {
       }
     } catch (err) {
       console.error("Failed to save database atomically, falling back:", err);
       try {
-        import_fs.default.writeFileSync(currentDbFilePath, jsonStr, "utf-8");
+        import_fs2.default.writeFileSync(currentDbFilePath, jsonStr, "utf-8");
       } catch (writeErr) {
         console.error("Direct database write failed:", writeErr);
       }
@@ -295,16 +746,23 @@ function getDatabaseState() {
   };
 }
 function switchDatabase(id) {
+  if (typeof id !== "string" || !id.trim()) {
+    throw new Error("Invalid database id");
+  }
   const manifest = loadManifest();
   const targetMeta = manifest.databases.find((d) => d.id === id);
   if (!targetMeta) {
     throw new Error(`Database with id ${id} not found`);
   }
+  const safePath = validateDatabaseFilename(targetMeta.filename, getDbDir());
+  if (!safePath) {
+    throw new Error(`Invalid database filename for id ${id}`);
+  }
   saveDatabase();
   manifest.activeId = id;
   saveManifest(manifest);
   currentDbId = targetMeta.id;
-  currentDbFilePath = import_path.default.join(getDbDir(), targetMeta.filename);
+  currentDbFilePath = safePath;
   jsonDb = loadDatabaseFile(currentDbFilePath, targetMeta.name);
   saveDatabase();
   return {
@@ -317,19 +775,23 @@ function createDatabase(nameInput) {
   const manifest = loadManifest();
   const numStr = getNextDatabaseNumber(manifest);
   const id = `db_${numStr}`;
-  const name = nameInput?.trim() || `\u8A2D\u5B9A\u30D5\u30A1\u30A4\u30EB_${numStr}`;
+  const trimmedName = typeof nameInput === "string" ? nameInput.trim().slice(0, 100) : "";
+  const name = trimmedName || `\u8A2D\u5B9A\u30D5\u30A1\u30A4\u30EB_${numStr}`;
   const filename = `${id}.json`;
-  const filePath = import_path.default.join(getDbDir(), filename);
+  const filePath = validateDatabaseFilename(filename, getDbDir());
+  if (!filePath) {
+    throw new Error("Failed to resolve safe database path");
+  }
   const newDb = {
     settings: {
       ...DEFAULT_APP_SETTINGS,
       database_name: name
     },
     movies: [],
-    keyRatings: {},
-    keyTags: {}
+    keyRatings: createSafeRecord(),
+    keyTags: createSafeRecord()
   };
-  import_fs.default.writeFileSync(filePath, JSON.stringify(newDb, null, 2), "utf-8");
+  import_fs2.default.writeFileSync(filePath, JSON.stringify(newDb, null, 2), "utf-8");
   manifest.databases.push({
     id,
     name,
@@ -353,19 +815,23 @@ function duplicateDatabase(nameInput) {
   const numStr = getNextDatabaseNumber(manifest);
   const id = `db_${numStr}`;
   const filename = `${id}.json`;
-  const filePath = import_path.default.join(getDbDir(), filename);
+  const filePath = validateDatabaseFilename(filename, getDbDir());
+  if (!filePath) {
+    throw new Error("Failed to resolve safe database path");
+  }
   const sourceName = jsonDb.settings.database_name || "\u8A2D\u5B9A\u30D5\u30A1\u30A4\u30EB_00";
-  const finalName = nameInput?.trim() || `${sourceName}_copy`;
+  const trimmedName = typeof nameInput === "string" ? nameInput.trim().slice(0, 100) : "";
+  const finalName = trimmedName || `${sourceName}_copy`;
   const duplicatedDb = {
     settings: {
       ...JSON.parse(JSON.stringify(jsonDb.settings)),
       database_name: finalName
     },
     movies: JSON.parse(JSON.stringify(jsonDb.movies || [])),
-    keyRatings: JSON.parse(JSON.stringify(jsonDb.keyRatings || {})),
-    keyTags: JSON.parse(JSON.stringify(jsonDb.keyTags || {}))
+    keyRatings: createSafeRecord(JSON.parse(JSON.stringify(jsonDb.keyRatings || {}))),
+    keyTags: createSafeRecord(JSON.parse(JSON.stringify(jsonDb.keyTags || {})))
   };
-  import_fs.default.writeFileSync(filePath, JSON.stringify(duplicatedDb, null, 2), "utf-8");
+  import_fs2.default.writeFileSync(filePath, JSON.stringify(duplicatedDb, null, 2), "utf-8");
   manifest.databases.push({
     id,
     name: finalName,
@@ -383,6 +849,9 @@ function duplicateDatabase(nameInput) {
   };
 }
 function deleteDatabase(id) {
+  if (typeof id !== "string" || !id.trim()) {
+    throw new Error("Invalid database id");
+  }
   const manifest = loadManifest();
   if (manifest.databases.length <= 1) {
     throw new Error("Cannot delete the only database");
@@ -391,21 +860,29 @@ function deleteDatabase(id) {
   if (targetIdx === -1) {
     throw new Error(`Database with id ${id} not found`);
   }
+  const dbDir = getDbDir();
   const target = manifest.databases[targetIdx];
-  const targetFilePath = import_path.default.join(getDbDir(), target.filename);
+  const targetFilePath = validateDatabaseFilename(target.filename, dbDir);
+  if (!targetFilePath) {
+    throw new Error(`Invalid database filename for id ${id}`);
+  }
   const targetBakPath = `${targetFilePath}.bak`;
   try {
-    if (import_fs.default.existsSync(targetFilePath)) import_fs.default.unlinkSync(targetFilePath);
-    if (import_fs.default.existsSync(targetBakPath)) import_fs.default.unlinkSync(targetBakPath);
+    if (import_fs2.default.existsSync(targetFilePath)) import_fs2.default.unlinkSync(targetFilePath);
+    if (import_fs2.default.existsSync(targetBakPath)) import_fs2.default.unlinkSync(targetBakPath);
   } catch (err) {
     console.error("Failed to unlink db file during deletion:", err);
   }
   manifest.databases.splice(targetIdx, 1);
   const firstDb = manifest.databases[0];
+  const firstDbPath = validateDatabaseFilename(firstDb.filename, dbDir);
+  if (!firstDbPath) {
+    throw new Error(`Invalid database filename for id ${firstDb.id}`);
+  }
   manifest.activeId = firstDb.id;
   saveManifest(manifest);
   currentDbId = firstDb.id;
-  currentDbFilePath = import_path.default.join(getDbDir(), firstDb.filename);
+  currentDbFilePath = firstDbPath;
   jsonDb = loadDatabaseFile(currentDbFilePath, firstDb.name);
   saveDatabase();
   return {
@@ -478,8 +955,9 @@ function getAppSettings() {
   if (!jsonDb) initDatabase();
   return jsonDb.settings;
 }
-function saveAppSettings(input) {
+function saveAppSettings(rawInput) {
   if (!jsonDb) initDatabase();
+  const input = sanitizeSettingsInput(rawInput);
   const newDatabaseName = input.database_name !== void 0 ? input.database_name.trim() : jsonDb.settings.database_name;
   if (newDatabaseName) {
     const manifest = loadManifest();
@@ -495,6 +973,7 @@ function saveAppSettings(input) {
   jsonDb.settings = {
     ...jsonDb.settings,
     ...input,
+    id: jsonDb.settings.id,
     database_name: newDatabaseName,
     is_initialized: input.is_initialized !== void 0 ? input.is_initialized : jsonDb.settings.is_initialized,
     genre_label: input.genre_label !== void 0 ? input.genre_label : jsonDb.settings.genre_label || null,
@@ -528,10 +1007,18 @@ function getMovieById(id) {
 }
 function getMovieByFilePath(filePath) {
   if (!jsonDb) initDatabase();
-  return jsonDb.movies.find((m) => m.file_path === filePath) || null;
+  if (typeof filePath !== "string" || !filePath) return null;
+  const targetNorm = normalizeComparablePath(filePath);
+  return jsonDb.movies.find(
+    (m) => m.file_path === filePath || m.file_path && normalizeComparablePath(m.file_path) === targetNorm
+  ) || null;
 }
-function addMovie(movie) {
+function isRegisteredMoviePath(filePath) {
+  return getMovieByFilePath(filePath) !== null;
+}
+function addMovie(rawMovie) {
   if (!jsonDb) initDatabase();
+  const movie = sanitizeCreateMovieInput(rawMovie, getThumbnailsDir());
   const existing = getMovieByFilePath(movie.file_path);
   if (existing) {
     return updateMovie({ ...movie, id: existing.id });
@@ -550,7 +1037,7 @@ function addMovie(movie) {
     cast_kana: movie.cast_kana || null,
     release_year: movie.release_year || null,
     release_date: movie.release_date || null,
-    rating: movie.rating !== void 0 ? movie.rating : 3,
+    rating: sanitizeRating(movie.rating, 3),
     comment: movie.comment || null,
     tags: movie.tags || null,
     custom_field_1: movie.custom_field_1 || null,
@@ -572,14 +1059,17 @@ function addMovie(movie) {
   saveDatabase();
   return newMovie;
 }
-function updateMovie(movie) {
+function updateMovie(rawMovie) {
   if (!jsonDb) initDatabase();
+  const movie = sanitizeUpdateMovieInput(rawMovie, getThumbnailsDir());
   const index = jsonDb.movies.findIndex((m) => m.id === movie.id);
   if (index === -1) throw new Error(`Movie with id ${movie.id} not found.`);
   const oldMovie = { ...jsonDb.movies[index] };
   const updatedMovie = {
     ...jsonDb.movies[index],
     ...movie,
+    id: oldMovie.id,
+    created_at: oldMovie.created_at,
     updated_at: (/* @__PURE__ */ new Date()).toISOString()
   };
   jsonDb.movies[index] = updatedMovie;
@@ -589,6 +1079,7 @@ function updateMovie(movie) {
 }
 function deleteMovie(id) {
   if (!jsonDb) initDatabase();
+  if (typeof id !== "number" || !Number.isInteger(id)) return false;
   const index = jsonDb.movies.findIndex((m) => m.id === id);
   if (index !== -1) {
     for (const m of jsonDb.movies) {
@@ -605,16 +1096,19 @@ function deleteMovie(id) {
 }
 function updateMovieRating(id, rating) {
   if (!jsonDb) initDatabase();
+  if (typeof id !== "number" || !Number.isInteger(id)) {
+    throw new Error("Invalid movie id");
+  }
   const movie = jsonDb.movies.find((m) => m.id === id);
   if (!movie) throw new Error(`Movie with id ${id} not found.`);
-  movie.rating = rating;
+  movie.rating = sanitizeRating(rating, movie.rating || 3);
   movie.updated_at = (/* @__PURE__ */ new Date()).toISOString();
   saveDatabase();
   return movie;
 }
 function getKeyItemGroups(field) {
   const settings = getAppSettings();
-  const keyFields = field ? [field] : settings.key_fields;
+  const keyFields = typeof field === "string" && ALLOWED_KEY_GROUP_FIELDS.has(field) ? [field] : settings.key_fields;
   const movies = getAllMovies();
   if (!keyFields || keyFields.length === 0) return [];
   const groupsMap = /* @__PURE__ */ new Map();
@@ -632,7 +1126,8 @@ function getKeyItemGroups(field) {
   for (const [signature, group] of groupsMap.entries()) {
     const sortedMovies = [...group.movies].sort((a, b) => b.rating - a.rating);
     const topMovie = sortedMovies.find((m) => m.summary_image_path) || sortedMovies[0];
-    const groupRating = jsonDb.keyRatings[signature] !== void 0 ? jsonDb.keyRatings[signature] : 3;
+    const hasRating = !isUnsafeObjectKey(signature) && Object.prototype.hasOwnProperty.call(jsonDb.keyRatings, signature);
+    const groupRating = hasRating ? jsonDb.keyRatings[signature] : 3;
     let sortKey = Object.values(group.keyValues).join(" / ");
     if (keyFields.includes("cast")) {
       const targetCastVal = group.keyValues["cast"];
@@ -648,7 +1143,8 @@ function getKeyItemGroups(field) {
         sortKey = foundKana;
       }
     }
-    const tags = jsonDb.keyTags && jsonDb.keyTags[signature] ? jsonDb.keyTags[signature] : null;
+    const hasTags = !isUnsafeObjectKey(signature) && jsonDb.keyTags && Object.prototype.hasOwnProperty.call(jsonDb.keyTags, signature);
+    const tags = hasTags && jsonDb.keyTags[signature] ? jsonDb.keyTags[signature] : null;
     result.push({
       key_signature: signature,
       key_values: group.keyValues,
@@ -663,29 +1159,45 @@ function getKeyItemGroups(field) {
 }
 function updateKeyItemRating(key_signature, rating) {
   if (!jsonDb) initDatabase();
-  jsonDb.keyRatings[key_signature] = rating;
+  if (isUnsafeObjectKey(key_signature) || key_signature.length > 4e3) {
+    throw new Error("Invalid key_signature");
+  }
+  jsonDb.keyRatings[key_signature] = sanitizeRating(rating, 3);
   saveDatabase();
 }
 function updateKeyItemDetails(input) {
   if (!jsonDb) initDatabase();
-  if (!jsonDb.keyTags) jsonDb.keyTags = {};
-  if (!jsonDb.keyRatings) jsonDb.keyRatings = {};
+  if (!input || typeof input !== "object") {
+    throw new Error("Invalid key item input");
+  }
+  if (!jsonDb.keyTags) jsonDb.keyTags = createSafeRecord();
+  if (!jsonDb.keyRatings) jsonDb.keyRatings = createSafeRecord();
   const { key_signature, cast_kana, tags, rating } = input;
+  if (isUnsafeObjectKey(key_signature) || key_signature.length > 4e3) {
+    throw new Error("Invalid key_signature");
+  }
   if (tags !== void 0) {
-    jsonDb.keyTags[key_signature] = tags || "";
+    const safeTags = typeof tags === "string" ? tags.slice(0, 2e3) : "";
+    jsonDb.keyTags[key_signature] = safeTags;
   }
   if (rating !== void 0) {
-    jsonDb.keyRatings[key_signature] = rating;
+    jsonDb.keyRatings[key_signature] = sanitizeRating(rating, 3);
   }
   if (cast_kana !== void 0) {
+    const safeCastKana = typeof cast_kana === "string" ? cast_kana.slice(0, 1e3) : null;
     const movies = jsonDb.movies;
     let targetCastVal = null;
     let matchFields = ["cast"];
     try {
       const parsedKeyValues = JSON.parse(key_signature);
-      if (parsedKeyValues && typeof parsedKeyValues === "object") {
-        matchFields = Object.keys(parsedKeyValues);
-        if (parsedKeyValues.cast) {
+      if (parsedKeyValues && typeof parsedKeyValues === "object" && !Array.isArray(parsedKeyValues)) {
+        const filteredFields = Object.keys(parsedKeyValues).filter(
+          (k) => ALLOWED_KEY_GROUP_FIELDS.has(k)
+        );
+        if (filteredFields.length > 0) {
+          matchFields = filteredFields;
+        }
+        if (typeof parsedKeyValues.cast === "string") {
           targetCastVal = parsedKeyValues.cast;
         }
       }
@@ -706,13 +1218,13 @@ function updateKeyItemDetails(input) {
               const lastKana = updatedKanaSplits.length > 0 ? updatedKanaSplits[updatedKanaSplits.length - 1] : "";
               updatedKanaSplits.push(lastKana);
             }
-            updatedKanaSplits[idx] = cast_kana || "";
+            updatedKanaSplits[idx] = safeCastKana || "";
             movie.cast_kana = updatedKanaSplits.join(",");
           } else {
-            movie.cast_kana = cast_kana;
+            movie.cast_kana = safeCastKana;
           }
         } else {
-          movie.cast_kana = cast_kana;
+          movie.cast_kana = safeCastKana;
         }
         movie.updated_at = (/* @__PURE__ */ new Date()).toISOString();
       }
@@ -729,34 +1241,34 @@ function resetAllData() {
       database_name: currentDbName
     },
     movies: [],
-    keyRatings: {},
-    keyTags: {}
+    keyRatings: createSafeRecord(),
+    keyTags: createSafeRecord()
   };
   saveDatabase();
   return jsonDb.settings;
 }
 async function cleanOrphanThumbnails() {
-  const thumbDir = import_path.default.join(import_electron.app.getPath("userData"), "thumbnails");
-  if (!import_fs.default.existsSync(thumbDir)) {
+  const thumbDir = import_path2.default.join(import_electron.app.getPath("userData"), "thumbnails");
+  if (!import_fs2.default.existsSync(thumbDir)) {
     return { deletedCount: 0 };
   }
   const dbDir = getDbDir();
   const usedFilenames = /* @__PURE__ */ new Set();
   try {
-    const dbFiles = import_fs.default.readdirSync(dbDir).filter((file) => file.endsWith(".json") && file !== "databases.json");
+    const dbFiles = import_fs2.default.readdirSync(dbDir).filter((file) => file.endsWith(".json") && file !== "databases.json");
     for (const file of dbFiles) {
-      const fullPath = import_path.default.join(dbDir, file);
+      const fullPath = import_path2.default.join(dbDir, file);
       try {
-        const raw = import_fs.default.readFileSync(fullPath, "utf-8");
+        const raw = import_fs2.default.readFileSync(fullPath, "utf-8");
         const dbContent = JSON.parse(raw);
         if (dbContent && Array.isArray(dbContent.movies)) {
           for (const m of dbContent.movies) {
             if (m.summary_image_path) {
-              const basename = import_path.default.basename(m.summary_image_path).toLowerCase();
+              const basename = import_path2.default.basename(m.summary_image_path).toLowerCase();
               usedFilenames.add(basename);
             }
             if (m.timeline_image_path) {
-              const basename = import_path.default.basename(m.timeline_image_path).toLowerCase();
+              const basename = import_path2.default.basename(m.timeline_image_path).toLowerCase();
               usedFilenames.add(basename);
             }
           }
@@ -773,17 +1285,17 @@ async function cleanOrphanThumbnails() {
   const ONE_HOUR_MS = 60 * 60 * 1e3;
   const now = Date.now();
   try {
-    const files = import_fs.default.readdirSync(thumbDir);
+    const files = import_fs2.default.readdirSync(thumbDir);
     for (const filename of files) {
       if (filename.startsWith(".")) continue;
       const lowerName = filename.toLowerCase();
       if (!/\.(png|jpe?g|webp|bmp)$/i.test(lowerName)) continue;
       if (usedFilenames.has(lowerName)) continue;
-      const fullThumbPath = import_path.default.join(thumbDir, filename);
+      const fullThumbPath = import_path2.default.join(thumbDir, filename);
       try {
-        const stat = import_fs.default.statSync(fullThumbPath);
+        const stat = import_fs2.default.statSync(fullThumbPath);
         if (now - stat.mtimeMs > ONE_HOUR_MS) {
-          import_fs.default.unlinkSync(fullThumbPath);
+          import_fs2.default.unlinkSync(fullThumbPath);
           deletedCount++;
         }
       } catch (statErr) {
@@ -800,31 +1312,33 @@ async function cleanOrphanThumbnails() {
 }
 
 // electron/metadataParser.ts
-var import_fs3 = __toESM(require("fs"));
-var import_path3 = __toESM(require("path"));
+var import_fs4 = __toESM(require("fs"));
+var import_path4 = __toESM(require("path"));
 var import_child_process = require("child_process");
 
 // electron/ffmpegPath.ts
-var import_path2 = __toESM(require("path"));
-var import_fs2 = __toESM(require("fs"));
+var import_path3 = __toESM(require("path"));
+var import_fs3 = __toESM(require("fs"));
 var import_electron2 = require("electron");
 function getFFmpegPath() {
   try {
     if (import_electron2.app?.isPackaged && process.resourcesPath) {
-      const extraResourcePath = import_path2.default.join(process.resourcesPath, "ffmpeg", "ffmpeg.exe");
-      if (import_fs2.default.existsSync(extraResourcePath)) {
+      const extraResourcePath = import_path3.default.join(process.resourcesPath, "ffmpeg", "ffmpeg.exe");
+      if (import_fs3.default.existsSync(extraResourcePath)) {
         return extraResourcePath;
       }
-      const unpackedFallbackPath = import_path2.default.join(
+      const unpackedFallbackPath = import_path3.default.join(
         process.resourcesPath,
         "app.asar.unpacked",
         "node_modules",
         "ffmpeg-static",
         "ffmpeg.exe"
       );
-      if (import_fs2.default.existsSync(unpackedFallbackPath)) {
+      if (import_fs3.default.existsSync(unpackedFallbackPath)) {
         return unpackedFallbackPath;
       }
+      console.error("Bundled FFmpeg binary was not found in packaged resources.");
+      return null;
     }
     let binaryPath = null;
     try {
@@ -832,37 +1346,36 @@ function getFFmpegPath() {
       binaryPath = typeof ffmpegStatic === "string" ? ffmpegStatic : ffmpegStatic?.default;
     } catch {
     }
-    if (binaryPath) {
-      if (import_electron2.app?.isPackaged) {
-        binaryPath = binaryPath.replace("app.asar", "app.asar.unpacked");
-      }
-      if (import_fs2.default.existsSync(binaryPath)) {
-        return binaryPath;
-      }
+    if (binaryPath && import_fs3.default.existsSync(binaryPath)) {
+      return binaryPath;
     }
   } catch (err) {
     console.warn("Failed to resolve ffmpeg-static path:", err);
   }
-  return "ffmpeg";
+  return null;
 }
 
 // electron/metadataParser.ts
+var MAX_PARSE_DEPTH = 32;
+var MAX_BOX_ITERATIONS = 1e4;
+var MAX_EBML_ELEMENTS = 2e4;
 async function extractVideoMetadata(filePath) {
   try {
-    if (!import_fs3.default.existsSync(filePath)) {
+    const validPath = validateExistingVideoFilePath(filePath);
+    if (!validPath) {
       return null;
     }
-    const stat = import_fs3.default.statSync(filePath);
+    const stat = import_fs4.default.statSync(validPath);
     const fileSize = stat.size;
-    const ext = import_path3.default.extname(filePath).toLowerCase();
+    const ext = import_path4.default.extname(validPath).toLowerCase();
     let meta = null;
     if (ext === ".webm" || ext === ".mkv") {
-      meta = extractWebmMetadataNative(filePath, fileSize);
+      meta = extractWebmMetadataNative(validPath, fileSize);
     } else if (ext === ".avi") {
-      meta = extractAviMetadataNative(filePath);
+      meta = extractAviMetadataNative(validPath);
     }
     if (!meta || !meta.frameRate && ext !== ".webm" && ext !== ".mkv" && ext !== ".avi") {
-      const mp4Meta = extractMp4MetadataNative(filePath, fileSize);
+      const mp4Meta = extractMp4MetadataNative(validPath, fileSize);
       if (mp4Meta) {
         meta = {
           duration: mp4Meta.duration ?? meta?.duration,
@@ -874,7 +1387,7 @@ async function extractVideoMetadata(filePath) {
       }
     }
     if (!meta || !meta.duration || !meta.width) {
-      const ffmpegMeta = await extractMetadataWithFFmpeg(filePath);
+      const ffmpegMeta = await extractMetadataWithFFmpeg(validPath);
       if (ffmpegMeta) {
         meta = {
           duration: meta?.duration ?? ffmpegMeta.duration,
@@ -899,10 +1412,15 @@ async function extractVideoMetadata(filePath) {
   }
 }
 async function extractMetadataWithFFmpeg(filePath) {
+  const validPath = validateExistingVideoFilePath(filePath);
+  const ffmpegBin = getFFmpegPath();
+  if (!validPath || !ffmpegBin) {
+    return null;
+  }
   return new Promise((resolve) => {
     (0, import_child_process.execFile)(
-      getFFmpegPath(),
-      ["-hide_banner", "-i", filePath],
+      ffmpegBin,
+      ["-hide_banner", "-protocol_whitelist", "file", "-i", toFFmpegFileInput(validPath)],
       {
         encoding: "utf8",
         timeout: 8e3
@@ -971,12 +1489,15 @@ function parseVideoCodecFromStsd(buf, contentStart, contentEnd) {
   const childrenStart = entryOffset + 86;
   if (childrenStart + 8 <= entryEnd) {
     let p = childrenStart;
-    while (p + 8 <= entryEnd) {
+    let childCount = 0;
+    while (p + 8 <= entryEnd && childCount < MAX_BOX_ITERATIONS) {
+      childCount++;
       const childSize32 = buf.readUInt32BE(p);
       const childType = buf.toString("ascii", p + 4, p + 8);
-      let childSize = childSize32 === 1 && p + 16 <= entryEnd ? Number(buf.readBigUInt64BE(p + 8)) : childSize32;
+      if (childSize32 === 1 && p + 16 > entryEnd) break;
+      const childSize = childSize32 === 1 ? Number(buf.readBigUInt64BE(p + 8)) : childSize32;
       const childHeaderLen = childSize32 === 1 ? 16 : 8;
-      if (childSize <= 0 || p + childSize > entryEnd) break;
+      if (!Number.isSafeInteger(childSize) || childSize < childHeaderLen || p + childSize > entryEnd) break;
       const cStart = p + childHeaderLen;
       const cEnd = p + childSize;
       if ((fourcc === "avc1" || fourcc === "avc3") && childType === "avcC" && cStart + 4 <= cEnd) {
@@ -1031,36 +1552,41 @@ function parseVideoCodecFromStsd(buf, contentStart, contentEnd) {
 function extractMp4MetadataNative(filePath, fileSize) {
   let fd = null;
   try {
-    let parseBoxes2 = function(buf, start, end) {
+    let parseBoxes2 = function(buf, start, end, depth = 0) {
+      if (depth > MAX_PARSE_DEPTH) return;
       let curr = start;
-      while (curr + 8 <= end) {
+      while (curr + 8 <= end && totalBoxesVisited < MAX_BOX_ITERATIONS) {
+        totalBoxesVisited++;
         const size32 = buf.readUInt32BE(curr);
         const type = buf.toString("ascii", curr + 4, curr + 8);
+        if (size32 === 1 && curr + 16 > end) break;
         let boxSize = size32 === 1 ? Number(buf.readBigUInt64BE(curr + 8)) : size32;
-        let headerLen = size32 === 1 ? 16 : 8;
-        if (size32 === 0 || curr + boxSize > end) {
+        const headerLen = size32 === 1 ? 16 : 8;
+        if (size32 === 0 || !Number.isSafeInteger(boxSize) || curr + boxSize > end) {
           boxSize = end - curr;
         }
+        if (boxSize < headerLen) break;
         const contentStart = curr + headerLen;
         const contentEnd = curr + boxSize;
         if (type === "mvhd") {
-          const version = buf.readUInt8(contentStart);
-          if (version === 1) {
-            mvhdTimescale = buf.readUInt32BE(contentStart + 20);
-            mvhdDuration = Number(buf.readBigUInt64BE(contentStart + 24));
-          } else {
-            mvhdTimescale = buf.readUInt32BE(contentStart + 12);
-            mvhdDuration = buf.readUInt32BE(contentStart + 16);
+          if (contentStart + 1 <= contentEnd) {
+            const version = buf.readUInt8(contentStart);
+            if (version === 1 && contentStart + 32 <= contentEnd) {
+              mvhdTimescale = buf.readUInt32BE(contentStart + 20);
+              mvhdDuration = Number(buf.readBigUInt64BE(contentStart + 24));
+            } else if (version === 0 && contentStart + 20 <= contentEnd) {
+              mvhdTimescale = buf.readUInt32BE(contentStart + 12);
+              mvhdDuration = buf.readUInt32BE(contentStart + 16);
+            }
           }
         } else if (type === "trak") {
-          parseTrak2(buf, contentStart, contentEnd);
+          parseTrak2(buf, contentStart, contentEnd, depth + 1);
         } else if (type === "moov" || type === "mdia" || type === "minf" || type === "stbl") {
-          parseBoxes2(buf, contentStart, contentEnd);
+          parseBoxes2(buf, contentStart, contentEnd, depth + 1);
         }
         curr += boxSize;
-        if (boxSize <= 0) break;
       }
-    }, parseTrak2 = function(buf, start, end) {
+    }, parseTrak2 = function(buf, start, end, baseDepth = 0) {
       let isVideoTrack = false;
       let width = 0;
       let height = 0;
@@ -1068,13 +1594,19 @@ function extractMp4MetadataNative(filePath, fileSize) {
       let duration = 0;
       let sampleCount = 0;
       let trackCodec;
-      function scanTrakNodes(curr, stop) {
-        while (curr + 8 <= stop) {
+      function scanTrakNodes(curr, stop, depth) {
+        if (depth > MAX_PARSE_DEPTH) return;
+        while (curr + 8 <= stop && totalBoxesVisited < MAX_BOX_ITERATIONS) {
+          totalBoxesVisited++;
           const size32 = buf.readUInt32BE(curr);
           const type = buf.toString("ascii", curr + 4, curr + 8);
+          if (size32 === 1 && curr + 16 > stop) break;
           let boxSize = size32 === 1 ? Number(buf.readBigUInt64BE(curr + 8)) : size32;
-          let headerLen = size32 === 1 ? 16 : 8;
-          if (size32 === 0 || curr + boxSize > stop) boxSize = stop - curr;
+          const headerLen = size32 === 1 ? 16 : 8;
+          if (size32 === 0 || !Number.isSafeInteger(boxSize) || curr + boxSize > stop) {
+            boxSize = stop - curr;
+          }
+          if (boxSize < headerLen) break;
           const contentStart = curr + headerLen;
           const contentEnd = curr + boxSize;
           if (type === "hdlr") {
@@ -1085,20 +1617,24 @@ function extractMp4MetadataNative(filePath, fileSize) {
               }
             }
           } else if (type === "tkhd") {
-            const version = buf.readUInt8(contentStart);
-            const widthOffset = version === 1 ? 84 : 76;
-            if (contentStart + widthOffset + 8 <= contentEnd) {
-              width = buf.readUInt32BE(contentStart + widthOffset) >> 16;
-              height = buf.readUInt32BE(contentStart + widthOffset + 4) >> 16;
+            if (contentStart + 1 <= contentEnd) {
+              const version = buf.readUInt8(contentStart);
+              const widthOffset = version === 1 ? 84 : 76;
+              if (contentStart + widthOffset + 8 <= contentEnd) {
+                width = buf.readUInt32BE(contentStart + widthOffset) >> 16;
+                height = buf.readUInt32BE(contentStart + widthOffset + 4) >> 16;
+              }
             }
           } else if (type === "mdhd") {
-            const version = buf.readUInt8(contentStart);
-            if (version === 1) {
-              timescale = buf.readUInt32BE(contentStart + 20);
-              duration = Number(buf.readBigUInt64BE(contentStart + 24));
-            } else {
-              timescale = buf.readUInt32BE(contentStart + 12);
-              duration = buf.readUInt32BE(contentStart + 16);
+            if (contentStart + 1 <= contentEnd) {
+              const version = buf.readUInt8(contentStart);
+              if (version === 1 && contentStart + 32 <= contentEnd) {
+                timescale = buf.readUInt32BE(contentStart + 20);
+                duration = Number(buf.readBigUInt64BE(contentStart + 24));
+              } else if (version === 0 && contentStart + 20 <= contentEnd) {
+                timescale = buf.readUInt32BE(contentStart + 12);
+                duration = buf.readUInt32BE(contentStart + 16);
+              }
             }
           } else if (type === "stsd") {
             if (!trackCodec) {
@@ -1114,20 +1650,20 @@ function extractMp4MetadataNative(filePath, fileSize) {
               const entryCount = buf.readUInt32BE(contentStart + 4);
               let total = 0;
               let entryPos = contentStart + 8;
-              for (let i = 0; i < entryCount && entryPos + 8 <= contentEnd; i++) {
+              const maxEntries = Math.min(entryCount, 5e5);
+              for (let i = 0; i < maxEntries && entryPos + 8 <= contentEnd; i++) {
                 total += buf.readUInt32BE(entryPos);
                 entryPos += 8;
               }
               if (total > 0) sampleCount = total;
             }
           } else if (type === "mdia" || type === "minf" || type === "stbl") {
-            scanTrakNodes(contentStart, contentEnd);
+            scanTrakNodes(contentStart, contentEnd, depth + 1);
           }
           curr += boxSize;
-          if (boxSize <= 0) break;
         }
       }
-      scanTrakNodes(start, end);
+      scanTrakNodes(start, end, baseDepth);
       if (isVideoTrack || width > 0 && height > 0 && videoWidth === 0) {
         if (width > 0) videoWidth = width;
         if (height > 0) videoHeight = height;
@@ -1138,43 +1674,47 @@ function extractMp4MetadataNative(filePath, fileSize) {
       }
     };
     var parseBoxes = parseBoxes2, parseTrak = parseTrak2;
-    fd = import_fs3.default.openSync(filePath, "r");
+    fd = import_fs4.default.openSync(filePath, "r");
     let moovBuf = null;
     let moovStartOffset = 0;
     let pos = 0;
+    let topBoxes = 0;
     const headerBuf = Buffer.alloc(16);
-    while (pos + 8 <= fileSize) {
-      const bytesRead = import_fs3.default.readSync(fd, headerBuf, 0, 8, pos);
+    while (pos + 8 <= fileSize && topBoxes < MAX_BOX_ITERATIONS) {
+      topBoxes++;
+      const bytesRead = import_fs4.default.readSync(fd, headerBuf, 0, 8, pos);
       if (bytesRead < 8) break;
       const size32 = headerBuf.readUInt32BE(0);
       const type = headerBuf.toString("ascii", 4, 8);
       let boxSize = BigInt(size32);
       let headerLen = 8;
       if (size32 === 1) {
-        const read64 = import_fs3.default.readSync(fd, headerBuf, 8, 8, pos + 8);
+        const read64 = import_fs4.default.readSync(fd, headerBuf, 8, 8, pos + 8);
         if (read64 < 8) break;
         boxSize = headerBuf.readBigUInt64BE(8);
         headerLen = 16;
       } else if (size32 === 0) {
         boxSize = BigInt(fileSize - pos);
       }
+      if (boxSize < BigInt(headerLen)) break;
       if (type === "moov") {
         const moovLen = Number(boxSize);
-        if (moovLen > 0 && moovLen <= 64 * 1024 * 1024) {
+        if (Number.isSafeInteger(moovLen) && moovLen >= headerLen && moovLen <= 64 * 1024 * 1024) {
           moovBuf = Buffer.alloc(moovLen);
-          import_fs3.default.readSync(fd, moovBuf, 0, moovLen, pos);
+          import_fs4.default.readSync(fd, moovBuf, 0, moovLen, pos);
           moovStartOffset = pos;
         }
         break;
       }
-      if (boxSize <= BigInt(0)) break;
-      pos += Number(boxSize);
+      const nextPos = pos + Number(boxSize);
+      if (!Number.isSafeInteger(nextPos) || nextPos <= pos) break;
+      pos = nextPos;
     }
     if (!moovBuf && fileSize > 8) {
       const searchSize = Math.min(fileSize, 16 * 1024 * 1024);
       const tailBuf = Buffer.alloc(searchSize);
       const startReadPos = fileSize - searchSize;
-      import_fs3.default.readSync(fd, tailBuf, 0, searchSize, startReadPos);
+      import_fs4.default.readSync(fd, tailBuf, 0, searchSize, startReadPos);
       for (let i = tailBuf.length - 4; i >= 0; i--) {
         if (tailBuf[i] === 109 && tailBuf[i + 1] === 111 && tailBuf[i + 2] === 111 && tailBuf[i + 3] === 118) {
           if (i >= 4) {
@@ -1182,7 +1722,7 @@ function extractMp4MetadataNative(filePath, fileSize) {
             const absoluteMoovPos = startReadPos + (i - 4);
             if (moovSize32 > 0 && absoluteMoovPos + moovSize32 <= fileSize) {
               moovBuf = Buffer.alloc(moovSize32);
-              import_fs3.default.readSync(fd, moovBuf, 0, moovSize32, absoluteMoovPos);
+              import_fs4.default.readSync(fd, moovBuf, 0, moovSize32, absoluteMoovPos);
               moovStartOffset = absoluteMoovPos;
               break;
             }
@@ -1190,7 +1730,7 @@ function extractMp4MetadataNative(filePath, fileSize) {
         }
       }
     }
-    import_fs3.default.closeSync(fd);
+    import_fs4.default.closeSync(fd);
     fd = null;
     if (!moovBuf) return null;
     let mvhdTimescale = 0;
@@ -1201,6 +1741,7 @@ function extractMp4MetadataNative(filePath, fileSize) {
     let videoDuration = 0;
     let videoSampleCount = 0;
     let videoCodec;
+    let totalBoxesVisited = 0;
     parseBoxes2(moovBuf, 0, moovBuf.length);
     let finalDuration;
     if (videoTimescale > 0 && videoDuration > 0) {
@@ -1222,7 +1763,7 @@ function extractMp4MetadataNative(filePath, fileSize) {
   } catch (err) {
     if (fd !== null) {
       try {
-        import_fs3.default.closeSync(fd);
+        import_fs4.default.closeSync(fd);
       } catch (e) {
       }
     }
@@ -1270,14 +1811,17 @@ function extractWebmMetadataNative(filePath, fileSize) {
         dataLen: vint.value,
         headerLen: idLen + vint.length
       };
-    }, parseEbml2 = function(start, end) {
+    }, parseEbml2 = function(start, end, depth = 0) {
+      if (depth > MAX_PARSE_DEPTH) return;
       let p = start;
-      while (p < end) {
+      while (p < end && elementsVisited < MAX_EBML_ELEMENTS) {
+        elementsVisited++;
         const header = readElementHeader2(p);
-        if (!header) break;
+        if (!header || header.headerLen <= 0 || header.dataLen < 0) break;
         const elemEnd = p + header.headerLen + header.dataLen;
+        if (!Number.isSafeInteger(elemEnd) || elemEnd <= p) break;
         if (header.id === 408125543 || header.id === 374648427 || header.id === 174 || header.id === 224) {
-          parseEbml2(p + header.headerLen, Math.min(elemEnd, end));
+          parseEbml2(p + header.headerLen, Math.min(elemEnd, end), depth + 1);
         } else if (header.id === 2352003) {
           const dataStart = p + header.headerLen;
           if (header.dataLen === 4 && dataStart + 4 <= buf.length) {
@@ -1298,15 +1842,16 @@ function extractWebmMetadataNative(filePath, fileSize) {
       }
     };
     var readVint = readVint2, readElementHeader = readElementHeader2, parseEbml = parseEbml2;
-    fd = import_fs3.default.openSync(filePath, "r");
+    fd = import_fs4.default.openSync(filePath, "r");
     const readSize = Math.min(fileSize, 4 * 1024 * 1024);
     const buf = Buffer.alloc(readSize);
-    import_fs3.default.readSync(fd, buf, 0, readSize, 0);
-    import_fs3.default.closeSync(fd);
+    import_fs4.default.readSync(fd, buf, 0, readSize, 0);
+    import_fs4.default.closeSync(fd);
     fd = null;
     let defaultDurationNs;
     let width;
     let height;
+    let elementsVisited = 0;
     parseEbml2(0, buf.length);
     let frameRate;
     if (defaultDurationNs && defaultDurationNs > 0) {
@@ -1320,7 +1865,7 @@ function extractWebmMetadataNative(filePath, fileSize) {
   } catch (err) {
     if (fd !== null) {
       try {
-        import_fs3.default.closeSync(fd);
+        import_fs4.default.closeSync(fd);
       } catch (e) {
       }
     }
@@ -1330,10 +1875,10 @@ function extractWebmMetadataNative(filePath, fileSize) {
 function extractAviMetadataNative(filePath) {
   let fd = null;
   try {
-    fd = import_fs3.default.openSync(filePath, "r");
+    fd = import_fs4.default.openSync(filePath, "r");
     const buf = Buffer.alloc(64 * 1024);
-    const bytesRead = import_fs3.default.readSync(fd, buf, 0, buf.length, 0);
-    import_fs3.default.closeSync(fd);
+    const bytesRead = import_fs4.default.readSync(fd, buf, 0, buf.length, 0);
+    import_fs4.default.closeSync(fd);
     fd = null;
     if (bytesRead < 56) return null;
     const riffType = buf.toString("ascii", 0, 4);
@@ -1370,7 +1915,7 @@ function extractAviMetadataNative(filePath) {
   } catch (err) {
     if (fd !== null) {
       try {
-        import_fs3.default.closeSync(fd);
+        import_fs4.default.closeSync(fd);
       } catch (e) {
       }
     }
@@ -1387,8 +1932,7 @@ import_electron3.protocol.registerSchemesAsPrivileged([
       secure: true,
       supportFetchAPI: true,
       corsEnabled: true,
-      stream: true,
-      bypassCSP: true
+      stream: true
     }
   },
   {
@@ -1398,12 +1942,25 @@ import_electron3.protocol.registerSchemesAsPrivileged([
       secure: true,
       supportFetchAPI: true,
       corsEnabled: true,
-      stream: true,
-      bypassCSP: true
+      stream: true
     }
   }
 ]);
 var isDev = !import_electron3.app.isPackaged && process.env.NODE_ENV !== "production";
+var sessionAllowedVideoPaths = /* @__PURE__ */ new Set();
+function getThumbnailsDir2() {
+  return import_path5.default.join(import_electron3.app.getPath("userData"), "thumbnails");
+}
+function isAuthorizedVideoPath(filePath) {
+  const norm = normalizeComparablePath(filePath);
+  return sessionAllowedVideoPaths.has(norm) || isRegisteredMoviePath(filePath);
+}
+function handleSecureIpc(channel, handler) {
+  import_electron3.ipcMain.handle(channel, async (event, ...args) => {
+    assertValidIpcSender(event, isDev);
+    return handler(event, ...args);
+  });
+}
 var mainWindow = null;
 var THEME_WINDOW_COLORS = {
   dark: {
@@ -1445,8 +2002,8 @@ function applyWindowTheme(themeSetting) {
   }
 }
 function createWindow() {
-  const iconPath = import_path4.default.join(__dirname, "../build/icon.png");
-  const winIcon = import_fs4.default.existsSync(iconPath) ? iconPath : void 0;
+  const iconPath = import_path5.default.join(__dirname, "../build/icon.png");
+  const winIcon = import_fs5.default.existsSync(iconPath) ? iconPath : void 0;
   const initialSettings = getAppSettings();
   const initialTheme = initialSettings?.theme || "dark";
   import_electron3.nativeTheme.themeSource = initialTheme === "auto" ? "system" : initialTheme;
@@ -1467,13 +2024,27 @@ function createWindow() {
     },
     autoHideMenuBar: true,
     webPreferences: {
-      preload: import_path4.default.join(__dirname, "preload.js"),
+      preload: import_path5.default.join(__dirname, "preload.js"),
       nodeIntegration: false,
       contextIsolation: true,
-      webSecurity: true
+      webSecurity: true,
+      sandbox: true
     }
   });
   mainWindow.setMenu(null);
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  mainWindow.webContents.on("will-navigate", (event, navigationUrl) => {
+    if (!isAllowedAppUrl(navigationUrl, isDev)) {
+      console.warn("Blocked unauthorized navigation:", navigationUrl);
+      event.preventDefault();
+    }
+  });
+  mainWindow.webContents.on("will-redirect", (event, redirectUrl) => {
+    if (!isAllowedAppUrl(redirectUrl, isDev)) {
+      console.warn("Blocked unauthorized redirect:", redirectUrl);
+      event.preventDefault();
+    }
+  });
   if (isDev) {
     mainWindow.loadURL("http://localhost:3000");
     mainWindow.webContents.openDevTools();
@@ -1481,31 +2052,66 @@ function createWindow() {
     mainWindow.loadURL("app://localhost/");
   }
 }
+function registerCspHeaders() {
+  const cspHeader = buildCspHeader(isDev);
+  const urlPatterns = isDev ? ["http://localhost:3000/*", "app://localhost/*"] : ["app://localhost/*"];
+  import_electron3.session.defaultSession.webRequest.onHeadersReceived(
+    { urls: urlPatterns },
+    (details, callback) => {
+      const responseHeaders = { ...details.responseHeaders || {} };
+      responseHeaders["Content-Security-Policy"] = [cspHeader];
+      responseHeaders["X-Content-Type-Options"] = ["nosniff"];
+      callback({ responseHeaders });
+    }
+  );
+}
 function registerAppProtocol() {
-  import_electron3.protocol.handle("app", (request) => {
+  const outDir = import_path5.default.resolve(__dirname, "../out");
+  const cspHeader = buildCspHeader(isDev);
+  import_electron3.protocol.handle("app", async (request) => {
     try {
       const reqUrl = new URL(request.url);
-      let pathname = decodeURIComponent(reqUrl.pathname);
-      const outDir = import_path4.default.join(__dirname, "../out");
-      if (pathname === "/" || pathname === "") {
-        pathname = "/index.html";
+      if (reqUrl.hostname !== "localhost") {
+        return new Response("Forbidden", { status: 403 });
       }
-      let filePath = import_path4.default.join(outDir, pathname);
-      if (!import_fs4.default.existsSync(filePath)) {
-        if (import_fs4.default.existsSync(filePath + ".html")) {
+      const decodedPathname = decodeURIComponent(reqUrl.pathname);
+      if (decodedPathname.includes("\0")) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const trimmedRel = decodedPathname.replace(/^[/\\]+/, "");
+      const relativePath = trimmedRel === "" ? "index.html" : trimmedRel;
+      let filePath = import_path5.default.resolve(outDir, relativePath);
+      if (!isPathInsideDir(filePath, outDir)) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      if (!import_fs5.default.existsSync(filePath)) {
+        if (import_fs5.default.existsSync(filePath + ".html")) {
           filePath = filePath + ".html";
-        } else if (import_fs4.default.existsSync(import_path4.default.join(filePath, "index.html"))) {
-          filePath = import_path4.default.join(filePath, "index.html");
+        } else if (import_fs5.default.existsSync(import_path5.default.join(filePath, "index.html"))) {
+          filePath = import_path5.default.join(filePath, "index.html");
         } else {
-          filePath = import_path4.default.join(outDir, "index.html");
+          filePath = import_path5.default.join(outDir, "index.html");
         }
-      } else if (import_fs4.default.statSync(filePath).isDirectory()) {
-        const indexPath = import_path4.default.join(filePath, "index.html");
-        if (import_fs4.default.existsSync(indexPath)) {
+      } else if (import_fs5.default.statSync(filePath).isDirectory()) {
+        const indexPath = import_path5.default.join(filePath, "index.html");
+        if (import_fs5.default.existsSync(indexPath)) {
           filePath = indexPath;
         }
       }
-      return import_electron3.net.fetch(import_url.default.pathToFileURL(filePath).toString());
+      if (!isPathInsideDir(filePath, outDir) || !import_fs5.default.existsSync(filePath) || !import_fs5.default.statSync(filePath).isFile()) {
+        return new Response("Not Found", { status: 404 });
+      }
+      const upstream = await import_electron3.net.fetch(import_url.default.pathToFileURL(filePath).toString());
+      const headers = new Headers(upstream.headers);
+      headers.set("X-Content-Type-Options", "nosniff");
+      if (import_path5.default.extname(filePath).toLowerCase() === ".html") {
+        headers.set("Content-Security-Policy", cspHeader);
+      }
+      return new Response(upstream.body, {
+        status: upstream.status,
+        statusText: upstream.statusText,
+        headers
+      });
     } catch (error) {
       console.error("Failed to handle app protocol:", error);
       return new Response("Not Found", { status: 404 });
@@ -1517,6 +2123,7 @@ var MIME_TYPES = {
   ".m4v": "video/mp4",
   ".webm": "video/webm",
   ".ogv": "video/ogg",
+  ".ogg": "video/ogg",
   ".mov": "video/quicktime",
   ".mkv": "video/x-matroska",
   ".avi": "video/x-msvideo",
@@ -1525,36 +2132,63 @@ var MIME_TYPES = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".webp": "image/webp",
-  ".gif": "image/gif",
-  ".svg": "image/svg+xml"
+  ".gif": "image/gif"
 };
 function registerMediaProtocol() {
+  const allowedOrigin = getAllowedAppOrigin(isDev);
   import_electron3.protocol.handle("media", (request) => {
     try {
-      let rawUrl = request.url.replace(/^media:\/\/(local\/)?/, "");
-      let cleanUrl = rawUrl.split("?")[0].split("#")[0];
+      const rawUrl = request.url.replace(/^media:\/\/(local\/)?/, "");
+      const cleanUrl = rawUrl.split("?")[0].split("#")[0];
       let decodedPath = decodeURIComponent(cleanUrl);
       if (process.platform === "win32") {
         if (/^\/[a-zA-Z]:/.test(decodedPath)) {
           decodedPath = decodedPath.slice(1);
         }
       }
-      const normalizedPath = import_path4.default.normalize(decodedPath);
-      if (!import_fs4.default.existsSync(normalizedPath)) {
+      if (!decodedPath || decodedPath.includes("\0") || isUncOrDevicePath(decodedPath) || !import_path5.default.isAbsolute(decodedPath)) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const normalizedPath = import_path5.default.resolve(decodedPath);
+      const ext = import_path5.default.extname(normalizedPath).toLowerCase();
+      const thumbDir = getThumbnailsDir2();
+      const isAllowedThumbnail = ALLOWED_THUMBNAIL_EXTENSIONS.has(ext) && isPathInsideDir(normalizedPath, thumbDir);
+      const isAllowedVideo = validateExistingVideoFilePath(normalizedPath) !== null && isAuthorizedVideoPath(normalizedPath);
+      if (!isAllowedThumbnail && !isAllowedVideo) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      if (!import_fs5.default.existsSync(normalizedPath)) {
         return new Response("Media Not Found", { status: 404 });
       }
-      const stats = import_fs4.default.statSync(normalizedPath);
-      const ext = import_path4.default.extname(normalizedPath).toLowerCase();
+      const stats = import_fs5.default.statSync(normalizedPath);
+      if (!stats.isFile()) {
+        return new Response("Forbidden", { status: 403 });
+      }
       const contentType = MIME_TYPES[ext] || "application/octet-stream";
       const rangeHeader = request.headers.get("range");
+      const baseHeaders = {
+        "Content-Type": contentType,
+        "Accept-Ranges": "bytes",
+        "X-Content-Type-Options": "nosniff",
+        "Access-Control-Allow-Origin": allowedOrigin,
+        "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+        "Access-Control-Allow-Headers": "Range",
+        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
+        Vary: "Origin"
+      };
+      if (request.method === "OPTIONS") {
+        return new Response(null, {
+          status: 204,
+          headers: baseHeaders
+        });
+      }
       if (!rangeHeader) {
-        const stream = import_fs4.default.createReadStream(normalizedPath);
+        const stream = import_fs5.default.createReadStream(normalizedPath);
         return new Response(import_stream.Readable.toWeb(stream), {
           status: 200,
           headers: {
-            "Content-Type": contentType,
-            "Content-Length": stats.size.toString(),
-            "Accept-Ranges": "bytes"
+            ...baseHeaders,
+            "Content-Length": stats.size.toString()
           }
         });
       }
@@ -1573,14 +2207,13 @@ function registerMediaProtocol() {
         });
       }
       const chunkSize = end - start + 1;
-      const fileStream = import_fs4.default.createReadStream(normalizedPath, { start, end });
+      const fileStream = import_fs5.default.createReadStream(normalizedPath, { start, end });
       return new Response(import_stream.Readable.toWeb(fileStream), {
         status: 206,
         headers: {
-          "Content-Type": contentType,
+          ...baseHeaders,
           "Content-Length": chunkSize.toString(),
-          "Content-Range": `bytes ${start}-${end}/${stats.size}`,
-          "Accept-Ranges": "bytes"
+          "Content-Range": `bytes ${start}-${end}/${stats.size}`
         }
       });
     } catch (error) {
@@ -1590,27 +2223,29 @@ function registerMediaProtocol() {
   });
 }
 async function generateThumbnailWithFFmpeg(filePath, targetTimeInput) {
-  if (!import_fs4.default.existsSync(filePath)) {
+  const validPath = validateExistingVideoFilePath(filePath);
+  const ffmpegBin = getFFmpegPath();
+  if (!validPath || !ffmpegBin) {
     return null;
   }
-  const meta = await extractVideoMetadata(filePath);
+  const ffmpegInput = toFFmpegFileInput(validPath);
+  const meta = await extractVideoMetadata(validPath);
   const duration = meta?.duration || null;
   let targetTime = targetTimeInput;
   if (targetTime === void 0 || targetTime === null || isNaN(targetTime)) {
     targetTime = duration && duration > 0 ? duration * 0.5 : 0;
   }
   return new Promise(async (resolve) => {
-    const userDataPath = import_electron3.app.getPath("userData");
-    const thumbDir = import_path4.default.join(userDataPath, "thumbnails");
-    if (!import_fs4.default.existsSync(thumbDir)) {
-      import_fs4.default.mkdirSync(thumbDir, { recursive: true });
+    const thumbDir = getThumbnailsDir2();
+    if (!import_fs5.default.existsSync(thumbDir)) {
+      import_fs5.default.mkdirSync(thumbDir, { recursive: true });
     }
     const filename = `thumb_${Date.now()}_${Math.random().toString(36).substring(2, 8)}.png`;
-    const fullPath = import_path4.default.join(thumbDir, filename);
+    const fullPath = import_path5.default.join(thumbDir, filename);
     const execFFmpeg = (args) => {
       return new Promise((res) => {
-        (0, import_child_process2.execFile)(getFFmpegPath(), args, { timeout: 15e3 }, (err) => {
-          if (!err && import_fs4.default.existsSync(fullPath)) {
+        (0, import_child_process2.execFile)(ffmpegBin, args, { timeout: 15e3 }, (err) => {
+          if (!err && import_fs5.default.existsSync(fullPath)) {
             res(true);
           } else {
             res(false);
@@ -1618,12 +2253,12 @@ async function generateThumbnailWithFFmpeg(filePath, targetTimeInput) {
         });
       });
     };
-    const ffmpegArgs = ["-y"];
+    const ffmpegArgs = ["-y", "-protocol_whitelist", "file"];
     if (targetTime <= 3) {
-      ffmpegArgs.push("-ss", Math.max(0, targetTime).toFixed(3), "-i", filePath);
+      ffmpegArgs.push("-ss", Math.max(0, targetTime).toFixed(3), "-i", ffmpegInput);
     } else {
       const fastSeek = (targetTime - 3).toFixed(3);
-      ffmpegArgs.push("-ss", fastSeek, "-i", filePath, "-ss", "3.000");
+      ffmpegArgs.push("-ss", fastSeek, "-i", ffmpegInput, "-ss", "3.000");
     }
     ffmpegArgs.push(
       "-vframes",
@@ -1639,10 +2274,12 @@ async function generateThumbnailWithFFmpeg(filePath, targetTimeInput) {
     }
     const fallbackDirectArgs = [
       "-y",
+      "-protocol_whitelist",
+      "file",
       "-ss",
       Math.max(0, targetTime).toFixed(3),
       "-i",
-      filePath,
+      ffmpegInput,
       "-vframes",
       "1",
       "-vf",
@@ -1657,10 +2294,12 @@ async function generateThumbnailWithFFmpeg(filePath, targetTimeInput) {
       const fallbackEarlier = Math.max(0, targetTime - 0.8);
       const fallbackEarlierArgs = [
         "-y",
+        "-protocol_whitelist",
+        "file",
         "-ss",
         fallbackEarlier.toFixed(3),
         "-i",
-        filePath,
+        ffmpegInput,
         "-vframes",
         "1",
         "-vf",
@@ -1672,20 +2311,23 @@ async function generateThumbnailWithFFmpeg(filePath, targetTimeInput) {
         return;
       }
     }
-    console.error("FFmpeg thumbnail generation failed after fallbacks for:", filePath, "at targetTime:", targetTime);
+    console.error("FFmpeg thumbnail generation failed after fallbacks for:", validPath, "at targetTime:", targetTime);
     resolve(null);
   });
 }
 var TIMELINE_RATIOS = [0.08, 0.2, 0.32, 0.46, 0.58, 0.7, 0.82, 0.94];
 async function generateTimelineThumbnailWithFFmpeg(filePath, durationInput, widthInput, heightInput) {
-  if (!filePath || !import_fs4.default.existsSync(filePath)) {
+  const validPath = validateExistingVideoFilePath(filePath);
+  const ffmpegBin = getFFmpegPath();
+  if (!validPath || !ffmpegBin) {
     return null;
   }
+  const ffmpegInput = toFFmpegFileInput(validPath);
   let duration = durationInput && durationInput > 0 ? durationInput : null;
   let width = widthInput && widthInput > 0 ? widthInput : null;
   let height = heightInput && heightInput > 0 ? heightInput : null;
   if (!duration || !width || !height) {
-    const meta = await extractVideoMetadata(filePath);
+    const meta = await extractVideoMetadata(validPath);
     if (meta) {
       if (!duration && meta.duration && meta.duration > 0) duration = meta.duration;
       if (!width && meta.width && meta.width > 0) width = meta.width;
@@ -1693,13 +2335,12 @@ async function generateTimelineThumbnailWithFFmpeg(filePath, durationInput, widt
     }
   }
   const isPortrait = Boolean(width && height && height > width);
-  const userDataPath = import_electron3.app.getPath("userData");
-  const thumbDir = import_path4.default.join(userDataPath, "thumbnails");
-  if (!import_fs4.default.existsSync(thumbDir)) {
-    import_fs4.default.mkdirSync(thumbDir, { recursive: true });
+  const thumbDir = getThumbnailsDir2();
+  if (!import_fs5.default.existsSync(thumbDir)) {
+    import_fs5.default.mkdirSync(thumbDir, { recursive: true });
   }
   const filename = `timeline_${Date.now()}_${Math.random().toString(36).substring(2, 8)}.png`;
-  const fullPath = import_path4.default.join(thumbDir, filename);
+  const fullPath = import_path5.default.join(thumbDir, filename);
   const buildFilterComplex = (portrait) => {
     const cellWidth = portrait ? 90 : 180;
     const scales = TIMELINE_RATIOS.map(
@@ -1715,7 +2356,7 @@ async function generateTimelineThumbnailWithFFmpeg(filePath, durationInput, widt
     return new Promise((res) => {
       const args = ["-y"];
       for (const t of timestamps) {
-        args.push("-ss", Math.max(0, t).toFixed(3), "-i", filePath);
+        args.push("-protocol_whitelist", "file", "-ss", Math.max(0, t).toFixed(3), "-i", ffmpegInput);
       }
       args.push(
         "-filter_complex",
@@ -1726,8 +2367,8 @@ async function generateTimelineThumbnailWithFFmpeg(filePath, durationInput, widt
         "1",
         fullPath
       );
-      (0, import_child_process2.execFile)(getFFmpegPath(), args, { timeout: 3e4 }, (err) => {
-        if (!err && import_fs4.default.existsSync(fullPath)) {
+      (0, import_child_process2.execFile)(ffmpegBin, args, { timeout: 3e4 }, (err) => {
+        if (!err && import_fs5.default.existsSync(fullPath)) {
           res(true);
         } else {
           res(false);
@@ -1758,6 +2399,7 @@ async function generateTimelineThumbnailWithFFmpeg(filePath, durationInput, widt
 }
 import_electron3.app.whenReady().then(() => {
   import_electron3.Menu.setApplicationMenu(null);
+  registerCspHeaders();
   registerAppProtocol();
   registerMediaProtocol();
   initDatabase();
@@ -1780,86 +2422,131 @@ import_electron3.app.whenReady().then(() => {
 import_electron3.app.on("window-all-closed", () => {
   if (process.platform !== "darwin") import_electron3.app.quit();
 });
-import_electron3.ipcMain.handle("settings:get", async () => getAppSettings());
-import_electron3.ipcMain.handle("settings:save", async (_, input) => {
+import_electron3.ipcMain.on("app:registerDroppedFile", (event, filePath) => {
+  try {
+    assertValidIpcSender(event, isDev);
+    const validPath = validateExistingVideoFilePath(filePath);
+    if (validPath) {
+      sessionAllowedVideoPaths.add(normalizeComparablePath(validPath));
+      event.returnValue = true;
+      return;
+    }
+  } catch (err) {
+    console.warn("Rejected dropped file registration:", err);
+  }
+  event.returnValue = false;
+});
+handleSecureIpc("settings:get", async () => getAppSettings());
+handleSecureIpc("settings:save", async (_, input) => {
   const saved = saveAppSettings(input);
   applyWindowTheme(saved.theme);
   return saved;
 });
-import_electron3.ipcMain.handle("databases:getState", async () => getDatabaseState());
-import_electron3.ipcMain.handle("databases:switch", async (_, id) => {
+handleSecureIpc("databases:getState", async () => getDatabaseState());
+handleSecureIpc("databases:switch", async (_, id) => {
   const res = switchDatabase(id);
   applyWindowTheme(res.settings.theme);
   return res;
 });
-import_electron3.ipcMain.handle("databases:create", async (_, name) => {
+handleSecureIpc("databases:create", async (_, name) => {
   const res = createDatabase(name);
   applyWindowTheme(res.settings.theme);
   return res;
 });
-import_electron3.ipcMain.handle("databases:duplicate", async (_, name) => {
+handleSecureIpc("databases:duplicate", async (_, name) => {
   const res = duplicateDatabase(name);
   applyWindowTheme(res.settings.theme);
   return res;
 });
-import_electron3.ipcMain.handle("databases:delete", async (_, id) => {
+handleSecureIpc("databases:delete", async (_, id) => {
   const res = deleteDatabase(id);
   applyWindowTheme(res.settings.theme);
   return res;
 });
-import_electron3.ipcMain.handle("movies:getAll", async () => getAllMovies());
-import_electron3.ipcMain.handle("movies:getById", async (_, id) => getMovieById(id));
-import_electron3.ipcMain.handle("movies:getByPath", async (_, filePath) => getMovieByFilePath(filePath));
-import_electron3.ipcMain.handle("movies:add", async (_, movie) => {
-  if (!movie.timeline_image_path && movie.file_path) {
+handleSecureIpc("movies:getAll", async () => getAllMovies());
+handleSecureIpc("movies:getById", async (_, id) => getMovieById(id));
+handleSecureIpc("movies:getByPath", async (_, filePath) => getMovieByFilePath(filePath));
+handleSecureIpc("movies:add", async (_, movie) => {
+  if (!movie || typeof movie !== "object") {
+    throw new Error("INVALID_MOVIE_INPUT");
+  }
+  const validPath = validateVideoFilePathSyntax(movie.file_path);
+  if (!validPath || !isAuthorizedVideoPath(validPath)) {
+    throw new Error("UNAUTHORIZED_MOVIE_PATH");
+  }
+  const movieCopy = { ...movie, file_path: validPath };
+  if (!movieCopy.timeline_image_path && validPath) {
     try {
       const timelineRes = await generateTimelineThumbnailWithFFmpeg(
-        movie.file_path,
-        movie.duration,
-        movie.width,
-        movie.height
+        validPath,
+        movieCopy.duration,
+        movieCopy.width,
+        movieCopy.height
       );
       if (timelineRes?.imagePath) {
-        movie.timeline_image_path = timelineRes.imagePath;
-        if (!movie.duration && timelineRes.duration) movie.duration = timelineRes.duration;
-        if (!movie.width && timelineRes.width) movie.width = timelineRes.width;
-        if (!movie.height && timelineRes.height) movie.height = timelineRes.height;
+        movieCopy.timeline_image_path = timelineRes.imagePath;
+        if (!movieCopy.duration && timelineRes.duration) movieCopy.duration = timelineRes.duration;
+        if (!movieCopy.width && timelineRes.width) movieCopy.width = timelineRes.width;
+        if (!movieCopy.height && timelineRes.height) movieCopy.height = timelineRes.height;
       }
     } catch (err) {
       console.error("Failed to auto-generate timeline image on movies:add:", err);
     }
   }
-  return addMovie(movie);
+  return addMovie(movieCopy);
 });
-import_electron3.ipcMain.handle("movies:update", async (_, movie) => updateMovie(movie));
-import_electron3.ipcMain.handle("movies:delete", async (_, id) => deleteMovie(id));
-import_electron3.ipcMain.handle(
+handleSecureIpc("movies:update", async (_, movie) => {
+  if (!movie || typeof movie !== "object") {
+    throw new Error("INVALID_MOVIE_INPUT");
+  }
+  if (movie.file_path !== void 0) {
+    const validPath = validateVideoFilePathSyntax(movie.file_path);
+    if (!validPath || !isAuthorizedVideoPath(validPath)) {
+      throw new Error("UNAUTHORIZED_MOVIE_PATH");
+    }
+  }
+  return updateMovie(movie);
+});
+handleSecureIpc("movies:delete", async (_, id) => deleteMovie(id));
+handleSecureIpc(
   "movies:updateRating",
-  async (_, { id, rating }) => updateMovieRating(id, rating)
+  async (_, payload) => updateMovieRating(payload?.id, payload?.rating)
 );
-import_electron3.ipcMain.handle("movies:extractMetadata", async (_, filePath) => {
-  return extractVideoMetadata(filePath);
+handleSecureIpc("movies:extractMetadata", async (_, filePath) => {
+  const validPath = validateExistingVideoFilePath(filePath);
+  if (!validPath || !isAuthorizedVideoPath(validPath)) {
+    return null;
+  }
+  return extractVideoMetadata(validPath);
 });
-import_electron3.ipcMain.handle("keyItems:getAll", async (_, field) => getKeyItemGroups(field));
-import_electron3.ipcMain.handle(
+handleSecureIpc("keyItems:getAll", async (_, field) => getKeyItemGroups(field));
+handleSecureIpc(
   "keyItems:updateRating",
-  async (_, { key_signature, rating }) => updateKeyItemRating(key_signature, rating)
+  async (_, payload) => updateKeyItemRating(payload?.key_signature, payload?.rating)
 );
-import_electron3.ipcMain.handle(
+handleSecureIpc(
   "keyItems:updateDetails",
   async (_, input) => updateKeyItemDetails(input)
 );
-import_electron3.ipcMain.handle("app:resetData", async () => {
+handleSecureIpc("app:resetData", async () => {
   const reset = resetAllData();
   applyWindowTheme(reset.theme);
   return reset;
 });
-import_electron3.ipcMain.handle("app:openMoviePlayer", async (_, filePath) => {
+handleSecureIpc("app:openMoviePlayer", async (_, filePath) => {
   try {
-    if (!import_fs4.default.existsSync(filePath)) {
+    const validSyntaxPath = validateVideoFilePathSyntax(filePath);
+    if (!validSyntaxPath || !isAuthorizedVideoPath(validSyntaxPath)) {
+      return { success: false, code: "LAUNCH_FAILED", error: "INVALID_VIDEO_PATH" };
+    }
+    if (!import_fs5.default.existsSync(validSyntaxPath)) {
       return { success: false, code: "FILE_NOT_FOUND" };
     }
-    const errorMsg = await import_electron3.shell.openPath(filePath);
+    const stat = import_fs5.default.statSync(validSyntaxPath);
+    if (!stat.isFile()) {
+      return { success: false, code: "LAUNCH_FAILED", error: "NOT_A_FILE" };
+    }
+    const errorMsg = await import_electron3.shell.openPath(validSyntaxPath);
     if (errorMsg) {
       return { success: false, code: "LAUNCH_FAILED", error: errorMsg };
     }
@@ -1868,52 +2555,75 @@ import_electron3.ipcMain.handle("app:openMoviePlayer", async (_, filePath) => {
     return { success: false, code: "LAUNCH_FAILED", error: err?.message };
   }
 });
-import_electron3.ipcMain.handle("app:checkFileExists", async (_, filePath) => {
+handleSecureIpc("app:checkFileExists", async (_, filePath) => {
   try {
-    return !!(filePath && import_fs4.default.existsSync(filePath));
+    if (typeof filePath !== "string" || !filePath || filePath.includes("\0") || isUncOrDevicePath(filePath) || !import_path5.default.isAbsolute(filePath)) {
+      return false;
+    }
+    const resolved = import_path5.default.resolve(filePath);
+    const thumbDir = getThumbnailsDir2();
+    const isAllowedThumb = ALLOWED_THUMBNAIL_EXTENSIONS.has(import_path5.default.extname(resolved).toLowerCase()) && isPathInsideDir(resolved, thumbDir);
+    const isAllowedVideo = validateVideoFilePathSyntax(resolved) !== null && isAuthorizedVideoPath(resolved);
+    if (!isAllowedThumb && !isAllowedVideo) {
+      return false;
+    }
+    return import_fs5.default.existsSync(resolved) && import_fs5.default.statSync(resolved).isFile();
   } catch {
     return false;
   }
 });
-import_electron3.ipcMain.handle("app:saveSummaryImage", async (_, base64Data) => {
+handleSecureIpc("app:saveSummaryImage", async (_, base64Data) => {
   try {
-    const userDataPath = import_electron3.app.getPath("userData");
-    const thumbDir = import_path4.default.join(userDataPath, "thumbnails");
-    if (!import_fs4.default.existsSync(thumbDir)) {
-      import_fs4.default.mkdirSync(thumbDir, { recursive: true });
+    const { buffer, ext } = validateAndDecodeSummaryImage(base64Data);
+    const thumbDir = getThumbnailsDir2();
+    if (!import_fs5.default.existsSync(thumbDir)) {
+      import_fs5.default.mkdirSync(thumbDir, { recursive: true });
     }
-    const filename = `thumb_${Date.now()}_${Math.random().toString(36).substring(2, 8)}.png`;
-    const fullPath = import_path4.default.join(thumbDir, filename);
-    const cleanBase64 = base64Data.replace(/^data:image\/\w+;base64,/, "");
-    const buffer = Buffer.from(cleanBase64, "base64");
-    import_fs4.default.writeFileSync(fullPath, buffer);
+    const filename = `thumb_${Date.now()}_${Math.random().toString(36).substring(2, 8)}${ext}`;
+    const fullPath = import_path5.default.resolve(thumbDir, filename);
+    if (!isPathInsideDir(fullPath, thumbDir)) {
+      throw new Error("INVALID_THUMBNAIL_PATH");
+    }
+    import_fs5.default.writeFileSync(fullPath, buffer);
     return fullPath;
   } catch (err) {
     console.error("Failed to save summary image:", err);
     throw new Error("SAVE_SUMMARY_FAILED");
   }
 });
-import_electron3.ipcMain.handle("app:generateThumbnail", async (_, { filePath, targetTime }) => {
-  return generateThumbnailWithFFmpeg(filePath, targetTime);
-});
-import_electron3.ipcMain.handle(
-  "app:generateTimelineThumbnail",
-  async (_, {
-    filePath,
-    duration,
-    width,
-    height
-  }) => {
-    return generateTimelineThumbnailWithFFmpeg(filePath, duration, width, height);
+handleSecureIpc(
+  "app:generateThumbnail",
+  async (_, payload) => {
+    const validPath = validateExistingVideoFilePath(payload?.filePath);
+    if (!validPath || !isAuthorizedVideoPath(validPath)) {
+      return null;
+    }
+    return generateThumbnailWithFFmpeg(validPath, payload?.targetTime);
   }
 );
-import_electron3.ipcMain.handle("app:cleanThumbnails", async () => {
+handleSecureIpc(
+  "app:generateTimelineThumbnail",
+  async (_, payload) => {
+    const validPath = validateExistingVideoFilePath(payload?.filePath);
+    if (!validPath || !isAuthorizedVideoPath(validPath)) {
+      return null;
+    }
+    return generateTimelineThumbnailWithFFmpeg(
+      validPath,
+      payload?.duration,
+      payload?.width,
+      payload?.height
+    );
+  }
+);
+handleSecureIpc("app:cleanThumbnails", async () => {
   return cleanOrphanThumbnails();
 });
-import_electron3.ipcMain.handle("app:openExternal", async (_, targetUrl) => {
+handleSecureIpc("app:openExternal", async (_, targetUrl) => {
   try {
-    if (targetUrl && (targetUrl.startsWith("https://") || targetUrl.startsWith("http://"))) {
-      await import_electron3.shell.openExternal(targetUrl);
+    const safeUrl = validateExternalUrl(targetUrl);
+    if (safeUrl) {
+      await import_electron3.shell.openExternal(safeUrl);
       return true;
     }
     return false;
@@ -1922,19 +2632,19 @@ import_electron3.ipcMain.handle("app:openExternal", async (_, targetUrl) => {
     return false;
   }
 });
-import_electron3.ipcMain.handle("app:getFFmpegLicense", async () => {
+handleSecureIpc("app:getFFmpegLicense", async () => {
   try {
     const candidatePaths = [
-      import_path4.default.join(process.resourcesPath, "../LICENSE-FFMPEG.txt"),
-      import_path4.default.join(process.resourcesPath, "app.asar.unpacked", "node_modules", "ffmpeg-static", "ffmpeg.exe.LICENSE"),
-      import_path4.default.join(__dirname, "../licenses/LICENSE-FFMPEG.txt"),
-      import_path4.default.join(__dirname, "../node_modules/ffmpeg-static/ffmpeg.exe.LICENSE"),
-      import_path4.default.join(process.cwd(), "licenses/LICENSE-FFMPEG.txt"),
-      import_path4.default.join(process.cwd(), "node_modules/ffmpeg-static/ffmpeg.exe.LICENSE")
+      import_path5.default.join(process.resourcesPath, "../LICENSE-FFMPEG.txt"),
+      import_path5.default.join(process.resourcesPath, "app.asar.unpacked", "node_modules", "ffmpeg-static", "ffmpeg.exe.LICENSE"),
+      import_path5.default.join(__dirname, "../licenses/LICENSE-FFMPEG.txt"),
+      import_path5.default.join(__dirname, "../node_modules/ffmpeg-static/ffmpeg.exe.LICENSE"),
+      import_path5.default.join(process.cwd(), "licenses/LICENSE-FFMPEG.txt"),
+      import_path5.default.join(process.cwd(), "node_modules/ffmpeg-static/ffmpeg.exe.LICENSE")
     ];
     for (const p of candidatePaths) {
-      if (import_fs4.default.existsSync(p)) {
-        return import_fs4.default.readFileSync(p, "utf-8");
+      if (import_fs5.default.existsSync(p)) {
+        return import_fs5.default.readFileSync(p, "utf-8");
       }
     }
     return "GNU General Public License v3.0\n\nPlease refer to https://www.gnu.org/licenses/gpl-3.0.html for full license details.";
@@ -1943,16 +2653,16 @@ import_electron3.ipcMain.handle("app:getFFmpegLicense", async () => {
     return "GNU General Public License v3.0\n\nPlease refer to https://www.gnu.org/licenses/gpl-3.0.html";
   }
 });
-import_electron3.ipcMain.handle("app:getThirdPartyLicenses", async () => {
+handleSecureIpc("app:getThirdPartyLicenses", async () => {
   try {
     const candidatePaths = [
-      import_path4.default.join(process.resourcesPath, "../THIRD_PARTY_LICENSES.txt"),
-      import_path4.default.join(__dirname, "../licenses/THIRD_PARTY_LICENSES.txt"),
-      import_path4.default.join(process.cwd(), "licenses/THIRD_PARTY_LICENSES.txt")
+      import_path5.default.join(process.resourcesPath, "../THIRD_PARTY_LICENSES.txt"),
+      import_path5.default.join(__dirname, "../licenses/THIRD_PARTY_LICENSES.txt"),
+      import_path5.default.join(process.cwd(), "licenses/THIRD_PARTY_LICENSES.txt")
     ];
     for (const p of candidatePaths) {
-      if (import_fs4.default.existsSync(p)) {
-        return import_fs4.default.readFileSync(p, "utf-8");
+      if (import_fs5.default.existsSync(p)) {
+        return import_fs5.default.readFileSync(p, "utf-8");
       }
     }
     return "Third-Party Licenses file not found.";

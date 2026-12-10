@@ -2,6 +2,11 @@ import fs from 'fs';
 import path from 'path';
 import { execFile } from 'child_process';
 import { getFFmpegPath } from './ffmpegPath';
+import { toFFmpegFileInput, validateExistingVideoFilePath } from './security';
+
+const MAX_PARSE_DEPTH = 32;
+const MAX_BOX_ITERATIONS = 10000;
+const MAX_EBML_ELEMENTS = 20000;
 
 export interface ExtractedVideoMetadata {
   file_size: number;
@@ -17,25 +22,26 @@ export interface ExtractedVideoMetadata {
  */
 export async function extractVideoMetadata(filePath: string): Promise<ExtractedVideoMetadata | null> {
   try {
-    if (!fs.existsSync(filePath)) {
+    const validPath = validateExistingVideoFilePath(filePath);
+    if (!validPath) {
       return null;
     }
 
-    const stat = fs.statSync(filePath);
+    const stat = fs.statSync(validPath);
     const fileSize = stat.size;
-    const ext = path.extname(filePath).toLowerCase();
+    const ext = path.extname(validPath).toLowerCase();
 
     let meta: { duration?: number; width?: number; height?: number; frameRate?: number; videoCodec?: string } | null = null;
 
     if (ext === '.webm' || ext === '.mkv') {
-      meta = extractWebmMetadataNative(filePath, fileSize);
+      meta = extractWebmMetadataNative(validPath, fileSize);
     } else if (ext === '.avi') {
-      meta = extractAviMetadataNative(filePath);
+      meta = extractAviMetadataNative(validPath);
     }
 
     // Fallback or default to MP4/MOV parser
     if (!meta || (!meta.frameRate && ext !== '.webm' && ext !== '.mkv' && ext !== '.avi')) {
-      const mp4Meta = extractMp4MetadataNative(filePath, fileSize);
+      const mp4Meta = extractMp4MetadataNative(validPath, fileSize);
       if (mp4Meta) {
         meta = {
           duration: mp4Meta.duration ?? meta?.duration,
@@ -49,7 +55,7 @@ export async function extractVideoMetadata(filePath: string): Promise<ExtractedV
 
     // If native parser did not return duration or resolution (e.g. WMV files), try FFmpeg fallback
     if (!meta || !meta.duration || !meta.width) {
-      const ffmpegMeta = await extractMetadataWithFFmpeg(filePath);
+      const ffmpegMeta = await extractMetadataWithFFmpeg(validPath);
       if (ffmpegMeta) {
         meta = {
           duration: meta?.duration ?? ffmpegMeta.duration,
@@ -79,10 +85,16 @@ export async function extractVideoMetadata(filePath: string): Promise<ExtractedV
  * Extract metadata via FFmpeg CLI fallback (supports WMV, ASF, FLV, MPG, TS, etc.)
  */
 export async function extractMetadataWithFFmpeg(filePath: string): Promise<{ duration?: number; width?: number; height?: number; frameRate?: number; videoCodec?: string } | null> {
+  const validPath = validateExistingVideoFilePath(filePath);
+  const ffmpegBin = getFFmpegPath();
+  if (!validPath || !ffmpegBin) {
+    return null;
+  }
+
   return new Promise((resolve) => {
     execFile(
-      getFFmpegPath(),
-      ['-hide_banner', '-i', filePath],
+      ffmpegBin,
+      ['-hide_banner', '-protocol_whitelist', 'file', '-i', toFFmpegFileInput(validPath)],
       {
         encoding: 'utf8',
         timeout: 8000,
@@ -170,14 +182,17 @@ function parseVideoCodecFromStsd(buf: Buffer, contentStart: number, contentEnd: 
   const childrenStart = entryOffset + 86;
   if (childrenStart + 8 <= entryEnd) {
     let p = childrenStart;
-    while (p + 8 <= entryEnd) {
+    let childCount = 0;
+    while (p + 8 <= entryEnd && childCount < MAX_BOX_ITERATIONS) {
+      childCount++;
       const childSize32 = buf.readUInt32BE(p);
       const childType = buf.toString('ascii', p + 4, p + 8);
-      let childSize = childSize32 === 1 && p + 16 <= entryEnd
+      if (childSize32 === 1 && p + 16 > entryEnd) break;
+      const childSize = childSize32 === 1
         ? Number(buf.readBigUInt64BE(p + 8))
         : childSize32;
       const childHeaderLen = childSize32 === 1 ? 16 : 8;
-      if (childSize <= 0 || p + childSize > entryEnd) break;
+      if (!Number.isSafeInteger(childSize) || childSize < childHeaderLen || p + childSize > entryEnd) break;
 
       const cStart = p + childHeaderLen;
       const cEnd = p + childSize;
@@ -251,9 +266,11 @@ function extractMp4MetadataNative(filePath: string, fileSize: number): { duratio
 
     // 1. Scan top-level boxes starting from beginning
     let pos = 0;
+    let topBoxes = 0;
     const headerBuf = Buffer.alloc(16);
 
-    while (pos + 8 <= fileSize) {
+    while (pos + 8 <= fileSize && topBoxes < MAX_BOX_ITERATIONS) {
+      topBoxes++;
       const bytesRead = fs.readSync(fd, headerBuf, 0, 8, pos);
       if (bytesRead < 8) break;
 
@@ -272,9 +289,11 @@ function extractMp4MetadataNative(filePath: string, fileSize: number): { duratio
         boxSize = BigInt(fileSize - pos);
       }
 
+      if (boxSize < BigInt(headerLen)) break;
+
       if (type === 'moov') {
         const moovLen = Number(boxSize);
-        if (moovLen > 0 && moovLen <= 64 * 1024 * 1024) {
+        if (Number.isSafeInteger(moovLen) && moovLen >= headerLen && moovLen <= 64 * 1024 * 1024) {
           moovBuf = Buffer.alloc(moovLen);
           fs.readSync(fd, moovBuf, 0, moovLen, pos);
           moovStartOffset = pos;
@@ -282,8 +301,9 @@ function extractMp4MetadataNative(filePath: string, fileSize: number): { duratio
         break;
       }
 
-      if (boxSize <= BigInt(0)) break;
-      pos += Number(boxSize);
+      const nextPos = pos + Number(boxSize);
+      if (!Number.isSafeInteger(nextPos) || nextPos <= pos) break;
+      pos = nextPos;
     }
 
     // 2. If moov not found near start, check end of file (non-faststart MP4s)
@@ -332,42 +352,49 @@ function extractMp4MetadataNative(filePath: string, fileSize: number): { duratio
     let videoSampleCount = 0;
     let videoCodec: string | undefined;
 
-    function parseBoxes(buf: Buffer, start: number, end: number) {
+    let totalBoxesVisited = 0;
+
+    function parseBoxes(buf: Buffer, start: number, end: number, depth = 0) {
+      if (depth > MAX_PARSE_DEPTH) return;
       let curr = start;
-      while (curr + 8 <= end) {
+      while (curr + 8 <= end && totalBoxesVisited < MAX_BOX_ITERATIONS) {
+        totalBoxesVisited++;
         const size32 = buf.readUInt32BE(curr);
         const type = buf.toString('ascii', curr + 4, curr + 8);
+        if (size32 === 1 && curr + 16 > end) break;
         let boxSize = size32 === 1 ? Number(buf.readBigUInt64BE(curr + 8)) : size32;
-        let headerLen = size32 === 1 ? 16 : 8;
+        const headerLen = size32 === 1 ? 16 : 8;
 
-        if (size32 === 0 || curr + boxSize > end) {
+        if (size32 === 0 || !Number.isSafeInteger(boxSize) || curr + boxSize > end) {
           boxSize = end - curr;
         }
+        if (boxSize < headerLen) break;
 
         const contentStart = curr + headerLen;
         const contentEnd = curr + boxSize;
 
         if (type === 'mvhd') {
-          const version = buf.readUInt8(contentStart);
-          if (version === 1) {
-            mvhdTimescale = buf.readUInt32BE(contentStart + 20);
-            mvhdDuration = Number(buf.readBigUInt64BE(contentStart + 24));
-          } else {
-            mvhdTimescale = buf.readUInt32BE(contentStart + 12);
-            mvhdDuration = buf.readUInt32BE(contentStart + 16);
+          if (contentStart + 1 <= contentEnd) {
+            const version = buf.readUInt8(contentStart);
+            if (version === 1 && contentStart + 32 <= contentEnd) {
+              mvhdTimescale = buf.readUInt32BE(contentStart + 20);
+              mvhdDuration = Number(buf.readBigUInt64BE(contentStart + 24));
+            } else if (version === 0 && contentStart + 20 <= contentEnd) {
+              mvhdTimescale = buf.readUInt32BE(contentStart + 12);
+              mvhdDuration = buf.readUInt32BE(contentStart + 16);
+            }
           }
         } else if (type === 'trak') {
-          parseTrak(buf, contentStart, contentEnd);
+          parseTrak(buf, contentStart, contentEnd, depth + 1);
         } else if (type === 'moov' || type === 'mdia' || type === 'minf' || type === 'stbl') {
-          parseBoxes(buf, contentStart, contentEnd);
+          parseBoxes(buf, contentStart, contentEnd, depth + 1);
         }
 
         curr += boxSize;
-        if (boxSize <= 0) break;
       }
     }
 
-    function parseTrak(buf: Buffer, start: number, end: number) {
+    function parseTrak(buf: Buffer, start: number, end: number, baseDepth = 0) {
       let isVideoTrack = false;
       let width = 0;
       let height = 0;
@@ -376,13 +403,19 @@ function extractMp4MetadataNative(filePath: string, fileSize: number): { duratio
       let sampleCount = 0;
       let trackCodec: string | undefined;
 
-      function scanTrakNodes(curr: number, stop: number) {
-        while (curr + 8 <= stop) {
+      function scanTrakNodes(curr: number, stop: number, depth: number) {
+        if (depth > MAX_PARSE_DEPTH) return;
+        while (curr + 8 <= stop && totalBoxesVisited < MAX_BOX_ITERATIONS) {
+          totalBoxesVisited++;
           const size32 = buf.readUInt32BE(curr);
           const type = buf.toString('ascii', curr + 4, curr + 8);
+          if (size32 === 1 && curr + 16 > stop) break;
           let boxSize = size32 === 1 ? Number(buf.readBigUInt64BE(curr + 8)) : size32;
-          let headerLen = size32 === 1 ? 16 : 8;
-          if (size32 === 0 || curr + boxSize > stop) boxSize = stop - curr;
+          const headerLen = size32 === 1 ? 16 : 8;
+          if (size32 === 0 || !Number.isSafeInteger(boxSize) || curr + boxSize > stop) {
+            boxSize = stop - curr;
+          }
+          if (boxSize < headerLen) break;
 
           const contentStart = curr + headerLen;
           const contentEnd = curr + boxSize;
@@ -395,20 +428,24 @@ function extractMp4MetadataNative(filePath: string, fileSize: number): { duratio
               }
             }
           } else if (type === 'tkhd') {
-            const version = buf.readUInt8(contentStart);
-            const widthOffset = version === 1 ? 84 : 76;
-            if (contentStart + widthOffset + 8 <= contentEnd) {
-              width = buf.readUInt32BE(contentStart + widthOffset) >> 16;
-              height = buf.readUInt32BE(contentStart + widthOffset + 4) >> 16;
+            if (contentStart + 1 <= contentEnd) {
+              const version = buf.readUInt8(contentStart);
+              const widthOffset = version === 1 ? 84 : 76;
+              if (contentStart + widthOffset + 8 <= contentEnd) {
+                width = buf.readUInt32BE(contentStart + widthOffset) >> 16;
+                height = buf.readUInt32BE(contentStart + widthOffset + 4) >> 16;
+              }
             }
           } else if (type === 'mdhd') {
-            const version = buf.readUInt8(contentStart);
-            if (version === 1) {
-              timescale = buf.readUInt32BE(contentStart + 20);
-              duration = Number(buf.readBigUInt64BE(contentStart + 24));
-            } else {
-              timescale = buf.readUInt32BE(contentStart + 12);
-              duration = buf.readUInt32BE(contentStart + 16);
+            if (contentStart + 1 <= contentEnd) {
+              const version = buf.readUInt8(contentStart);
+              if (version === 1 && contentStart + 32 <= contentEnd) {
+                timescale = buf.readUInt32BE(contentStart + 20);
+                duration = Number(buf.readBigUInt64BE(contentStart + 24));
+              } else if (version === 0 && contentStart + 20 <= contentEnd) {
+                timescale = buf.readUInt32BE(contentStart + 12);
+                duration = buf.readUInt32BE(contentStart + 16);
+              }
             }
           } else if (type === 'stsd') {
             if (!trackCodec) {
@@ -424,22 +461,22 @@ function extractMp4MetadataNative(filePath: string, fileSize: number): { duratio
               const entryCount = buf.readUInt32BE(contentStart + 4);
               let total = 0;
               let entryPos = contentStart + 8;
-              for (let i = 0; i < entryCount && entryPos + 8 <= contentEnd; i++) {
+              const maxEntries = Math.min(entryCount, 500000);
+              for (let i = 0; i < maxEntries && entryPos + 8 <= contentEnd; i++) {
                 total += buf.readUInt32BE(entryPos);
                 entryPos += 8;
               }
               if (total > 0) sampleCount = total;
             }
           } else if (type === 'mdia' || type === 'minf' || type === 'stbl') {
-            scanTrakNodes(contentStart, contentEnd);
+            scanTrakNodes(contentStart, contentEnd, depth + 1);
           }
 
           curr += boxSize;
-          if (boxSize <= 0) break;
         }
       }
 
-      scanTrakNodes(start, end);
+      scanTrakNodes(start, end, baseDepth);
 
       if (isVideoTrack || (width > 0 && height > 0 && videoWidth === 0)) {
         if (width > 0) videoWidth = width;
@@ -545,14 +582,18 @@ function extractWebmMetadataNative(filePath: string, fileSize: number): { durati
     let defaultDurationNs: number | undefined;
     let width: number | undefined;
     let height: number | undefined;
+    let elementsVisited = 0;
 
-    function parseEbml(start: number, end: number) {
+    function parseEbml(start: number, end: number, depth = 0) {
+      if (depth > MAX_PARSE_DEPTH) return;
       let p = start;
-      while (p < end) {
+      while (p < end && elementsVisited < MAX_EBML_ELEMENTS) {
+        elementsVisited++;
         const header = readElementHeader(p);
-        if (!header) break;
+        if (!header || header.headerLen <= 0 || header.dataLen < 0) break;
 
         const elemEnd = p + header.headerLen + header.dataLen;
+        if (!Number.isSafeInteger(elemEnd) || elemEnd <= p) break;
 
         // EBML element IDs:
         // 0x18538067: Segment
@@ -565,7 +606,7 @@ function extractWebmMetadataNative(filePath: string, fileSize: number): { durati
           header.id === 0xAE ||
           header.id === 0xE0
         ) {
-          parseEbml(p + header.headerLen, Math.min(elemEnd, end));
+          parseEbml(p + header.headerLen, Math.min(elemEnd, end), depth + 1);
         } else if (header.id === 0x23E383) {
           // DefaultDuration (nanoseconds per frame)
           const dataStart = p + header.headerLen;

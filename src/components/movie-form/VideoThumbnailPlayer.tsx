@@ -442,7 +442,18 @@ export const VideoThumbnailPlayer = forwardRef<VideoThumbnailPlayerHandle, Video
         onSummaryImageChange(dataUrl, video.currentTime);
         return dataUrl;
       } catch (err) {
-        console.error('Failed to capture frame:', err);
+        console.error('Failed to capture frame via canvas, attempting FFmpeg fallback:', err);
+        if (filePath && window.api?.generateThumbnail) {
+          try {
+            const res = await window.api.generateThumbnail(filePath, video.currentTime);
+            if (res?.imagePath) {
+              onSummaryImageChange(res.imagePath, res.targetTime);
+              return res.imagePath;
+            }
+          } catch (ffmpegErr) {
+            console.error('FFmpeg fallback capture failed:', ffmpegErr);
+          }
+        }
         return null;
       }
     };
@@ -857,6 +868,7 @@ export const VideoThumbnailPlayer = forwardRef<VideoThumbnailPlayerHandle, Video
                 <video
                   ref={videoRef}
                   src={videoSrc}
+                  crossOrigin="anonymous"
                   preload="auto"
                   playsInline
                   muted

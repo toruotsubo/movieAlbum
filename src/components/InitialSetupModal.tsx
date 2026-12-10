@@ -104,7 +104,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
     if (window.api?.openExternal) {
       window.api.openExternal(url);
     } else {
-      window.open(url, '_blank');
+      window.open(url, '_blank', 'noopener,noreferrer');
     }
   };
 

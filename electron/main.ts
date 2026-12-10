@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, shell, protocol, Menu, net, nativeTheme } from 'electron';
+import { app, BrowserWindow, ipcMain, shell, protocol, Menu, net, nativeTheme, session, IpcMainInvokeEvent } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import url from 'url';
@@ -11,6 +11,7 @@ import {
   getAllMovies,
   getMovieById,
   getMovieByFilePath,
+  isRegisteredMoviePath,
   addMovie,
   updateMovie,
   deleteMovie,
@@ -28,8 +29,23 @@ import {
 } from './db';
 import { extractVideoMetadata } from './metadataParser';
 import { getFFmpegPath } from './ffmpegPath';
+import {
+  ALLOWED_THUMBNAIL_EXTENSIONS,
+  assertValidIpcSender,
+  buildCspHeader,
+  getAllowedAppOrigin,
+  isAllowedAppUrl,
+  isPathInsideDir,
+  isUncOrDevicePath,
+  normalizeComparablePath,
+  toFFmpegFileInput,
+  validateAndDecodeSummaryImage,
+  validateExistingVideoFilePath,
+  validateExternalUrl,
+  validateVideoFilePathSyntax,
+} from './security';
 
-// Register scheme privileges before app is ready
+// Register scheme privileges before app is ready (without bypassCSP)
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'app',
@@ -39,7 +55,6 @@ protocol.registerSchemesAsPrivileged([
       supportFetchAPI: true,
       corsEnabled: true,
       stream: true,
-      bypassCSP: true,
     },
   },
   {
@@ -50,12 +65,33 @@ protocol.registerSchemesAsPrivileged([
       supportFetchAPI: true,
       corsEnabled: true,
       stream: true,
-      bypassCSP: true,
     },
   },
 ]);
 
 const isDev = !app.isPackaged && process.env.NODE_ENV !== 'production';
+
+// Tracks video paths dropped by the user via Electron webUtils.getPathForFile during this session
+const sessionAllowedVideoPaths = new Set<string>();
+
+function getThumbnailsDir(): string {
+  return path.join(app.getPath('userData'), 'thumbnails');
+}
+
+function isAuthorizedVideoPath(filePath: string): boolean {
+  const norm = normalizeComparablePath(filePath);
+  return sessionAllowedVideoPaths.has(norm) || isRegisteredMoviePath(filePath);
+}
+
+function handleSecureIpc<TArgs extends unknown[], TResult>(
+  channel: string,
+  handler: (event: IpcMainInvokeEvent, ...args: TArgs) => Promise<TResult> | TResult
+) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    assertValidIpcSender(event, isDev);
+    return handler(event, ...(args as TArgs));
+  });
+}
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -132,10 +168,28 @@ function createWindow() {
       nodeIntegration: false,
       contextIsolation: true,
       webSecurity: true,
+      sandbox: true,
     },
   });
 
   mainWindow.setMenu(null);
+
+  // Restrict navigation and deny all popups/new windows
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+  mainWindow.webContents.on('will-navigate', (event, navigationUrl) => {
+    if (!isAllowedAppUrl(navigationUrl, isDev)) {
+      console.warn('Blocked unauthorized navigation:', navigationUrl);
+      event.preventDefault();
+    }
+  });
+
+  mainWindow.webContents.on('will-redirect', (event, redirectUrl) => {
+    if (!isAllowedAppUrl(redirectUrl, isDev)) {
+      console.warn('Blocked unauthorized redirect:', redirectUrl);
+      event.preventDefault();
+    }
+  });
 
   if (isDev) {
     mainWindow.loadURL('http://localhost:3000');
@@ -145,20 +199,48 @@ function createWindow() {
   }
 }
 
-// Serve Next.js exported static files via app:// protocol
+// Enforce Content-Security-Policy on app responses (covers dev server and any sub-requests)
+function registerCspHeaders() {
+  const cspHeader = buildCspHeader(isDev);
+  const urlPatterns = isDev
+    ? ['http://localhost:3000/*', 'app://localhost/*']
+    : ['app://localhost/*'];
+
+  session.defaultSession.webRequest.onHeadersReceived(
+    { urls: urlPatterns },
+    (details, callback) => {
+      const responseHeaders = { ...(details.responseHeaders || {}) };
+      responseHeaders['Content-Security-Policy'] = [cspHeader];
+      responseHeaders['X-Content-Type-Options'] = ['nosniff'];
+      callback({ responseHeaders });
+    }
+  );
+}
+
+// Serve Next.js exported static files via app:// protocol (with path traversal protection)
 function registerAppProtocol() {
-  protocol.handle('app', (request) => {
+  const outDir = path.resolve(__dirname, '../out');
+  const cspHeader = buildCspHeader(isDev);
+
+  protocol.handle('app', async (request) => {
     try {
       const reqUrl = new URL(request.url);
-      let pathname = decodeURIComponent(reqUrl.pathname);
-
-      const outDir = path.join(__dirname, '../out');
-
-      if (pathname === '/' || pathname === '') {
-        pathname = '/index.html';
+      if (reqUrl.hostname !== 'localhost') {
+        return new Response('Forbidden', { status: 403 });
       }
 
-      let filePath = path.join(outDir, pathname);
+      const decodedPathname = decodeURIComponent(reqUrl.pathname);
+      if (decodedPathname.includes('\0')) {
+        return new Response('Forbidden', { status: 403 });
+      }
+
+      const trimmedRel = decodedPathname.replace(/^[/\\]+/, '');
+      const relativePath = trimmedRel === '' ? 'index.html' : trimmedRel;
+
+      let filePath = path.resolve(outDir, relativePath);
+      if (!isPathInsideDir(filePath, outDir)) {
+        return new Response('Forbidden', { status: 403 });
+      }
 
       if (!fs.existsSync(filePath)) {
         if (fs.existsSync(filePath + '.html')) {
@@ -175,7 +257,23 @@ function registerAppProtocol() {
         }
       }
 
-      return net.fetch(url.pathToFileURL(filePath).toString());
+      // Re-verify resolved path remains strictly inside outDir
+      if (!isPathInsideDir(filePath, outDir) || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+        return new Response('Not Found', { status: 404 });
+      }
+
+      const upstream = await net.fetch(url.pathToFileURL(filePath).toString());
+      const headers = new Headers(upstream.headers);
+      headers.set('X-Content-Type-Options', 'nosniff');
+      if (path.extname(filePath).toLowerCase() === '.html') {
+        headers.set('Content-Security-Policy', cspHeader);
+      }
+
+      return new Response(upstream.body, {
+        status: upstream.status,
+        statusText: upstream.statusText,
+        headers,
+      });
     } catch (error) {
       console.error('Failed to handle app protocol:', error);
       return new Response('Not Found', { status: 404 });
@@ -188,6 +286,7 @@ const MIME_TYPES: Record<string, string> = {
   '.m4v': 'video/mp4',
   '.webm': 'video/webm',
   '.ogv': 'video/ogg',
+  '.ogg': 'video/ogg',
   '.mov': 'video/quicktime',
   '.mkv': 'video/x-matroska',
   '.avi': 'video/x-msvideo',
@@ -197,18 +296,19 @@ const MIME_TYPES: Record<string, string> = {
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.gif': 'image/gif',
-  '.svg': 'image/svg+xml',
 };
 
-// Setup custom protocol for local media files supporting HTTP Range requests for video seeking
+// Setup custom protocol for authorized local media files (thumbnails & registered/dropped videos only)
 function registerMediaProtocol() {
+  const allowedOrigin = getAllowedAppOrigin(isDev);
+
   protocol.handle('media', (request) => {
     try {
       // 1. Remove media:// or media://local/ prefix
-      let rawUrl = request.url.replace(/^media:\/\/(local\/)?/, '');
+      const rawUrl = request.url.replace(/^media:\/\/(local\/)?/, '');
 
       // 2. Strip query parameters (e.g. ?v=1785825095548) and hash
-      let cleanUrl = rawUrl.split('?')[0].split('#')[0];
+      const cleanUrl = rawUrl.split('?')[0].split('#')[0];
 
       // 3. Decode URI components
       let decodedPath = decodeURIComponent(cleanUrl);
@@ -220,15 +320,52 @@ function registerMediaProtocol() {
         }
       }
 
-      const normalizedPath = path.normalize(decodedPath);
+      if (!decodedPath || decodedPath.includes('\0') || isUncOrDevicePath(decodedPath) || !path.isAbsolute(decodedPath)) {
+        return new Response('Forbidden', { status: 403 });
+      }
+
+      const normalizedPath = path.resolve(decodedPath);
+      const ext = path.extname(normalizedPath).toLowerCase();
+      const thumbDir = getThumbnailsDir();
+
+      const isAllowedThumbnail =
+        ALLOWED_THUMBNAIL_EXTENSIONS.has(ext) && isPathInsideDir(normalizedPath, thumbDir);
+      const isAllowedVideo =
+        validateExistingVideoFilePath(normalizedPath) !== null &&
+        isAuthorizedVideoPath(normalizedPath);
+
+      if (!isAllowedThumbnail && !isAllowedVideo) {
+        return new Response('Forbidden', { status: 403 });
+      }
+
       if (!fs.existsSync(normalizedPath)) {
         return new Response('Media Not Found', { status: 404 });
       }
 
       const stats = fs.statSync(normalizedPath);
-      const ext = path.extname(normalizedPath).toLowerCase();
+      if (!stats.isFile()) {
+        return new Response('Forbidden', { status: 403 });
+      }
+
       const contentType = MIME_TYPES[ext] || 'application/octet-stream';
       const rangeHeader = request.headers.get('range');
+      const baseHeaders: Record<string, string> = {
+        'Content-Type': contentType,
+        'Accept-Ranges': 'bytes',
+        'X-Content-Type-Options': 'nosniff',
+        'Access-Control-Allow-Origin': allowedOrigin,
+        'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+        'Access-Control-Allow-Headers': 'Range',
+        'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges',
+        Vary: 'Origin',
+      };
+
+      if (request.method === 'OPTIONS') {
+        return new Response(null, {
+          status: 204,
+          headers: baseHeaders,
+        });
+      }
 
       // Non-range request (e.g. images or full file download)
       if (!rangeHeader) {
@@ -236,9 +373,8 @@ function registerMediaProtocol() {
         return new Response(Readable.toWeb(stream) as any, {
           status: 200,
           headers: {
-            'Content-Type': contentType,
+            ...baseHeaders,
             'Content-Length': stats.size.toString(),
-            'Accept-Ranges': 'bytes',
           },
         });
       }
@@ -267,10 +403,9 @@ function registerMediaProtocol() {
       return new Response(Readable.toWeb(fileStream) as any, {
         status: 206,
         headers: {
-          'Content-Type': contentType,
+          ...baseHeaders,
           'Content-Length': chunkSize.toString(),
           'Content-Range': `bytes ${start}-${end}/${stats.size}`,
-          'Accept-Ranges': 'bytes',
         },
       });
     } catch (error) {
@@ -287,11 +422,14 @@ export async function generateThumbnailWithFFmpeg(
   filePath: string,
   targetTimeInput?: number | null
 ): Promise<{ imagePath: string; duration: number | null; targetTime: number } | null> {
-  if (!fs.existsSync(filePath)) {
+  const validPath = validateExistingVideoFilePath(filePath);
+  const ffmpegBin = getFFmpegPath();
+  if (!validPath || !ffmpegBin) {
     return null;
   }
 
-  const meta = await extractVideoMetadata(filePath);
+  const ffmpegInput = toFFmpegFileInput(validPath);
+  const meta = await extractVideoMetadata(validPath);
   const duration = meta?.duration || null;
 
   let targetTime = targetTimeInput;
@@ -300,8 +438,7 @@ export async function generateThumbnailWithFFmpeg(
   }
 
   return new Promise(async (resolve) => {
-    const userDataPath = app.getPath('userData');
-    const thumbDir = path.join(userDataPath, 'thumbnails');
+    const thumbDir = getThumbnailsDir();
     if (!fs.existsSync(thumbDir)) {
       fs.mkdirSync(thumbDir, { recursive: true });
     }
@@ -311,7 +448,7 @@ export async function generateThumbnailWithFFmpeg(
 
     const execFFmpeg = (args: string[]): Promise<boolean> => {
       return new Promise((res) => {
-        execFile(getFFmpegPath(), args, { timeout: 15000 }, (err) => {
+        execFile(ffmpegBin, args, { timeout: 15000 }, (err) => {
           if (!err && fs.existsSync(fullPath)) {
             res(true);
           } else {
@@ -322,12 +459,12 @@ export async function generateThumbnailWithFFmpeg(
     };
 
     // Primary attempt: fast seek before input + accurate seek after input
-    const ffmpegArgs: string[] = ['-y'];
+    const ffmpegArgs: string[] = ['-y', '-protocol_whitelist', 'file'];
     if (targetTime <= 3) {
-      ffmpegArgs.push('-ss', Math.max(0, targetTime).toFixed(3), '-i', filePath);
+      ffmpegArgs.push('-ss', Math.max(0, targetTime).toFixed(3), '-i', ffmpegInput);
     } else {
       const fastSeek = (targetTime - 3).toFixed(3);
-      ffmpegArgs.push('-ss', fastSeek, '-i', filePath, '-ss', '3.000');
+      ffmpegArgs.push('-ss', fastSeek, '-i', ffmpegInput, '-ss', '3.000');
     }
 
     ffmpegArgs.push(
@@ -345,8 +482,9 @@ export async function generateThumbnailWithFFmpeg(
     // Fallback 1: Direct seek before input with targetTime
     const fallbackDirectArgs: string[] = [
       '-y',
+      '-protocol_whitelist', 'file',
       '-ss', Math.max(0, targetTime).toFixed(3),
-      '-i', filePath,
+      '-i', ffmpegInput,
       '-vframes', '1',
       '-vf', 'scale=720:405:force_original_aspect_ratio=decrease,pad=720:405:(ow-iw)/2:(oh-ih)/2',
       fullPath
@@ -361,8 +499,9 @@ export async function generateThumbnailWithFFmpeg(
       const fallbackEarlier = Math.max(0, targetTime - 0.8);
       const fallbackEarlierArgs: string[] = [
         '-y',
+        '-protocol_whitelist', 'file',
         '-ss', fallbackEarlier.toFixed(3),
-        '-i', filePath,
+        '-i', ffmpegInput,
         '-vframes', '1',
         '-vf', 'scale=720:405:force_original_aspect_ratio=decrease,pad=720:405:(ow-iw)/2:(oh-ih)/2',
         fullPath
@@ -373,7 +512,7 @@ export async function generateThumbnailWithFFmpeg(
       }
     }
 
-    console.error('FFmpeg thumbnail generation failed after fallbacks for:', filePath, 'at targetTime:', targetTime);
+    console.error('FFmpeg thumbnail generation failed after fallbacks for:', validPath, 'at targetTime:', targetTime);
     resolve(null);
   });
 }
@@ -396,16 +535,20 @@ export async function generateTimelineThumbnailWithFFmpeg(
   width: number | null;
   height: number | null;
 } | null> {
-  if (!filePath || !fs.existsSync(filePath)) {
+  const validPath = validateExistingVideoFilePath(filePath);
+  const ffmpegBin = getFFmpegPath();
+  if (!validPath || !ffmpegBin) {
     return null;
   }
+
+  const ffmpegInput = toFFmpegFileInput(validPath);
 
   let duration = durationInput && durationInput > 0 ? durationInput : null;
   let width = widthInput && widthInput > 0 ? widthInput : null;
   let height = heightInput && heightInput > 0 ? heightInput : null;
 
   if (!duration || !width || !height) {
-    const meta = await extractVideoMetadata(filePath);
+    const meta = await extractVideoMetadata(validPath);
     if (meta) {
       if (!duration && meta.duration && meta.duration > 0) duration = meta.duration;
       if (!width && meta.width && meta.width > 0) width = meta.width;
@@ -415,8 +558,7 @@ export async function generateTimelineThumbnailWithFFmpeg(
 
   const isPortrait = Boolean(width && height && height > width);
 
-  const userDataPath = app.getPath('userData');
-  const thumbDir = path.join(userDataPath, 'thumbnails');
+  const thumbDir = getThumbnailsDir();
   if (!fs.existsSync(thumbDir)) {
     fs.mkdirSync(thumbDir, { recursive: true });
   }
@@ -442,7 +584,7 @@ export async function generateTimelineThumbnailWithFFmpeg(
     return new Promise((res) => {
       const args: string[] = ['-y'];
       for (const t of timestamps) {
-        args.push('-ss', Math.max(0, t).toFixed(3), '-i', filePath);
+        args.push('-protocol_whitelist', 'file', '-ss', Math.max(0, t).toFixed(3), '-i', ffmpegInput);
       }
       args.push(
         '-filter_complex',
@@ -454,7 +596,7 @@ export async function generateTimelineThumbnailWithFFmpeg(
         fullPath
       );
 
-      execFile(getFFmpegPath(), args, { timeout: 30000 }, (err) => {
+      execFile(ffmpegBin, args, { timeout: 30000 }, (err) => {
         if (!err && fs.existsSync(fullPath)) {
           res(true);
         } else {
@@ -495,6 +637,7 @@ export async function generateTimelineThumbnailWithFFmpeg(
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
+  registerCspHeaders();
   registerAppProtocol();
   registerMediaProtocol();
   initDatabase();
@@ -523,92 +666,140 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-// IPC Handlers
-ipcMain.handle('settings:get', async () => getAppSettings());
-ipcMain.handle('settings:save', async (_, input) => {
+// Register video file path obtained via Electron's trusted webUtils.getPathForFile
+ipcMain.on('app:registerDroppedFile', (event, filePath: string) => {
+  try {
+    assertValidIpcSender(event, isDev);
+    const validPath = validateExistingVideoFilePath(filePath);
+    if (validPath) {
+      sessionAllowedVideoPaths.add(normalizeComparablePath(validPath));
+      event.returnValue = true;
+      return;
+    }
+  } catch (err) {
+    console.warn('Rejected dropped file registration:', err);
+  }
+  event.returnValue = false;
+});
+
+// IPC Handlers (all verified against allowed renderer origin)
+handleSecureIpc('settings:get', async () => getAppSettings());
+handleSecureIpc('settings:save', async (_, input: any) => {
   const saved = saveAppSettings(input);
   applyWindowTheme(saved.theme);
   return saved;
 });
 
-ipcMain.handle('databases:getState', async () => getDatabaseState());
-ipcMain.handle('databases:switch', async (_, id: string) => {
+handleSecureIpc('databases:getState', async () => getDatabaseState());
+handleSecureIpc('databases:switch', async (_, id: string) => {
   const res = switchDatabase(id);
   applyWindowTheme(res.settings.theme);
   return res;
 });
-ipcMain.handle('databases:create', async (_, name?: string) => {
+handleSecureIpc('databases:create', async (_, name?: string) => {
   const res = createDatabase(name);
   applyWindowTheme(res.settings.theme);
   return res;
 });
-ipcMain.handle('databases:duplicate', async (_, name?: string) => {
+handleSecureIpc('databases:duplicate', async (_, name?: string) => {
   const res = duplicateDatabase(name);
   applyWindowTheme(res.settings.theme);
   return res;
 });
-ipcMain.handle('databases:delete', async (_, id: string) => {
+handleSecureIpc('databases:delete', async (_, id: string) => {
   const res = deleteDatabase(id);
   applyWindowTheme(res.settings.theme);
   return res;
 });
 
-ipcMain.handle('movies:getAll', async () => getAllMovies());
-ipcMain.handle('movies:getById', async (_, id: number) => getMovieById(id));
-ipcMain.handle('movies:getByPath', async (_, filePath: string) => getMovieByFilePath(filePath));
-ipcMain.handle('movies:add', async (_, movie) => {
-  if (!movie.timeline_image_path && movie.file_path) {
+handleSecureIpc('movies:getAll', async () => getAllMovies());
+handleSecureIpc('movies:getById', async (_, id: number) => getMovieById(id));
+handleSecureIpc('movies:getByPath', async (_, filePath: string) => getMovieByFilePath(filePath));
+handleSecureIpc('movies:add', async (_, movie: any) => {
+  if (!movie || typeof movie !== 'object') {
+    throw new Error('INVALID_MOVIE_INPUT');
+  }
+  const validPath = validateVideoFilePathSyntax(movie.file_path);
+  if (!validPath || !isAuthorizedVideoPath(validPath)) {
+    throw new Error('UNAUTHORIZED_MOVIE_PATH');
+  }
+
+  const movieCopy = { ...movie, file_path: validPath };
+  if (!movieCopy.timeline_image_path && validPath) {
     try {
       const timelineRes = await generateTimelineThumbnailWithFFmpeg(
-        movie.file_path,
-        movie.duration,
-        movie.width,
-        movie.height
+        validPath,
+        movieCopy.duration,
+        movieCopy.width,
+        movieCopy.height
       );
       if (timelineRes?.imagePath) {
-        movie.timeline_image_path = timelineRes.imagePath;
-        if (!movie.duration && timelineRes.duration) movie.duration = timelineRes.duration;
-        if (!movie.width && timelineRes.width) movie.width = timelineRes.width;
-        if (!movie.height && timelineRes.height) movie.height = timelineRes.height;
+        movieCopy.timeline_image_path = timelineRes.imagePath;
+        if (!movieCopy.duration && timelineRes.duration) movieCopy.duration = timelineRes.duration;
+        if (!movieCopy.width && timelineRes.width) movieCopy.width = timelineRes.width;
+        if (!movieCopy.height && timelineRes.height) movieCopy.height = timelineRes.height;
       }
     } catch (err) {
       console.error('Failed to auto-generate timeline image on movies:add:', err);
     }
   }
-  return addMovie(movie);
+  return addMovie(movieCopy);
 });
-ipcMain.handle('movies:update', async (_, movie) => updateMovie(movie));
-ipcMain.handle('movies:delete', async (_, id: number) => deleteMovie(id));
-ipcMain.handle('movies:updateRating', async (_, { id, rating }: { id: number; rating: number }) =>
-  updateMovieRating(id, rating)
+handleSecureIpc('movies:update', async (_, movie: any) => {
+  if (!movie || typeof movie !== 'object') {
+    throw new Error('INVALID_MOVIE_INPUT');
+  }
+  if (movie.file_path !== undefined) {
+    const validPath = validateVideoFilePathSyntax(movie.file_path);
+    if (!validPath || !isAuthorizedVideoPath(validPath)) {
+      throw new Error('UNAUTHORIZED_MOVIE_PATH');
+    }
+  }
+  return updateMovie(movie);
+});
+handleSecureIpc('movies:delete', async (_, id: number) => deleteMovie(id));
+handleSecureIpc('movies:updateRating', async (_, payload: { id: number; rating: number }) =>
+  updateMovieRating(payload?.id, payload?.rating)
 );
 
 // Extract movie metadata IPC
-ipcMain.handle('movies:extractMetadata', async (_, filePath: string) => {
-  return extractVideoMetadata(filePath);
+handleSecureIpc('movies:extractMetadata', async (_, filePath: string) => {
+  const validPath = validateExistingVideoFilePath(filePath);
+  if (!validPath || !isAuthorizedVideoPath(validPath)) {
+    return null;
+  }
+  return extractVideoMetadata(validPath);
 });
 
-ipcMain.handle('keyItems:getAll', async (_, field?: string) => getKeyItemGroups(field));
-ipcMain.handle('keyItems:updateRating', async (_, { key_signature, rating }: { key_signature: string; rating: number }) =>
-  updateKeyItemRating(key_signature, rating)
+handleSecureIpc('keyItems:getAll', async (_, field?: string) => getKeyItemGroups(field));
+handleSecureIpc('keyItems:updateRating', async (_, payload: { key_signature: string; rating: number }) =>
+  updateKeyItemRating(payload?.key_signature, payload?.rating)
 );
-ipcMain.handle('keyItems:updateDetails', async (_, input) =>
+handleSecureIpc('keyItems:updateDetails', async (_, input: any) =>
   updateKeyItemDetails(input)
 );
 
-ipcMain.handle('app:resetData', async () => {
+handleSecureIpc('app:resetData', async () => {
   const reset = resetAllData();
   applyWindowTheme(reset.theme);
   return reset;
 });
 
-// Open OS default movie player
-ipcMain.handle('app:openMoviePlayer', async (_, filePath: string) => {
+// Open OS default movie player (restricted to authorized local video files only)
+handleSecureIpc('app:openMoviePlayer', async (_, filePath: string) => {
   try {
-    if (!fs.existsSync(filePath)) {
+    const validSyntaxPath = validateVideoFilePathSyntax(filePath);
+    if (!validSyntaxPath || !isAuthorizedVideoPath(validSyntaxPath)) {
+      return { success: false, code: 'LAUNCH_FAILED', error: 'INVALID_VIDEO_PATH' };
+    }
+    if (!fs.existsSync(validSyntaxPath)) {
       return { success: false, code: 'FILE_NOT_FOUND' };
     }
-    const errorMsg = await shell.openPath(filePath);
+    const stat = fs.statSync(validSyntaxPath);
+    if (!stat.isFile()) {
+      return { success: false, code: 'LAUNCH_FAILED', error: 'NOT_A_FILE' };
+    }
+    const errorMsg = await shell.openPath(validSyntaxPath);
     if (errorMsg) {
       return { success: false, code: 'LAUNCH_FAILED', error: errorMsg };
     }
@@ -618,30 +809,45 @@ ipcMain.handle('app:openMoviePlayer', async (_, filePath: string) => {
   }
 });
 
-ipcMain.handle('app:checkFileExists', async (_, filePath: string) => {
+// Check file existence (restricted to authorized video paths and thumbnails directory)
+handleSecureIpc('app:checkFileExists', async (_, filePath: string) => {
   try {
-    return !!(filePath && fs.existsSync(filePath));
+    if (typeof filePath !== 'string' || !filePath || filePath.includes('\0') || isUncOrDevicePath(filePath) || !path.isAbsolute(filePath)) {
+      return false;
+    }
+    const resolved = path.resolve(filePath);
+    const thumbDir = getThumbnailsDir();
+    const isAllowedThumb =
+      ALLOWED_THUMBNAIL_EXTENSIONS.has(path.extname(resolved).toLowerCase()) &&
+      isPathInsideDir(resolved, thumbDir);
+    const isAllowedVideo =
+      validateVideoFilePathSyntax(resolved) !== null && isAuthorizedVideoPath(resolved);
+
+    if (!isAllowedThumb && !isAllowedVideo) {
+      return false;
+    }
+    return fs.existsSync(resolved) && fs.statSync(resolved).isFile();
   } catch {
     return false;
   }
 });
 
-// Save Summary Image (720x405 screenshot)
-ipcMain.handle('app:saveSummaryImage', async (_, base64Data: string) => {
+// Save Summary Image (720x405 screenshot) with size & image signature validation
+handleSecureIpc('app:saveSummaryImage', async (_, base64Data: string) => {
   try {
-    const userDataPath = app.getPath('userData');
-    const thumbDir = path.join(userDataPath, 'thumbnails');
+    const { buffer, ext } = validateAndDecodeSummaryImage(base64Data);
+    const thumbDir = getThumbnailsDir();
     if (!fs.existsSync(thumbDir)) {
       fs.mkdirSync(thumbDir, { recursive: true });
     }
 
-    const filename = `thumb_${Date.now()}_${Math.random().toString(36).substring(2, 8)}.png`;
-    const fullPath = path.join(thumbDir, filename);
+    const filename = `thumb_${Date.now()}_${Math.random().toString(36).substring(2, 8)}${ext}`;
+    const fullPath = path.resolve(thumbDir, filename);
+    if (!isPathInsideDir(fullPath, thumbDir)) {
+      throw new Error('INVALID_THUMBNAIL_PATH');
+    }
 
-    const cleanBase64 = base64Data.replace(/^data:image\/\w+;base64,/, '');
-    const buffer = Buffer.from(cleanBase64, 'base64');
     fs.writeFileSync(fullPath, buffer);
-
     return fullPath;
   } catch (err: any) {
     console.error('Failed to save summary image:', err);
@@ -650,41 +856,53 @@ ipcMain.handle('app:saveSummaryImage', async (_, base64Data: string) => {
 });
 
 // Generate thumbnail via FFmpeg IPC handler
-ipcMain.handle('app:generateThumbnail', async (_, { filePath, targetTime }: { filePath: string; targetTime?: number | null }) => {
-  return generateThumbnailWithFFmpeg(filePath, targetTime);
-});
+handleSecureIpc(
+  'app:generateThumbnail',
+  async (_, payload: { filePath: string; targetTime?: number | null }) => {
+    const validPath = validateExistingVideoFilePath(payload?.filePath);
+    if (!validPath || !isAuthorizedVideoPath(validPath)) {
+      return null;
+    }
+    return generateThumbnailWithFFmpeg(validPath, payload?.targetTime);
+  }
+);
 
 // Generate 8-point timeline composite thumbnail via FFmpeg IPC handler
-ipcMain.handle(
+handleSecureIpc(
   'app:generateTimelineThumbnail',
   async (
     _,
-    {
-      filePath,
-      duration,
-      width,
-      height,
-    }: {
+    payload: {
       filePath: string;
       duration?: number | null;
       width?: number | null;
       height?: number | null;
     }
   ) => {
-    return generateTimelineThumbnailWithFFmpeg(filePath, duration, width, height);
+    const validPath = validateExistingVideoFilePath(payload?.filePath);
+    if (!validPath || !isAuthorizedVideoPath(validPath)) {
+      return null;
+    }
+    return generateTimelineThumbnailWithFFmpeg(
+      validPath,
+      payload?.duration,
+      payload?.width,
+      payload?.height
+    );
   }
 );
 
 // Clean orphan thumbnails IPC handler
-ipcMain.handle('app:cleanThumbnails', async () => {
+handleSecureIpc('app:cleanThumbnails', async () => {
   return cleanOrphanThumbnails();
 });
 
-// Open external URL in default browser
-ipcMain.handle('app:openExternal', async (_, targetUrl: string) => {
+// Open external URL in default browser (strict https: + allowlisted hosts only)
+handleSecureIpc('app:openExternal', async (_, targetUrl: string) => {
   try {
-    if (targetUrl && (targetUrl.startsWith('https://') || targetUrl.startsWith('http://'))) {
-      await shell.openExternal(targetUrl);
+    const safeUrl = validateExternalUrl(targetUrl);
+    if (safeUrl) {
+      await shell.openExternal(safeUrl);
       return true;
     }
     return false;
@@ -695,7 +913,7 @@ ipcMain.handle('app:openExternal', async (_, targetUrl: string) => {
 });
 
 // Read FFmpeg license text
-ipcMain.handle('app:getFFmpegLicense', async () => {
+handleSecureIpc('app:getFFmpegLicense', async () => {
   try {
     const candidatePaths = [
       path.join(process.resourcesPath, '../LICENSE-FFMPEG.txt'),
@@ -719,7 +937,7 @@ ipcMain.handle('app:getFFmpegLicense', async () => {
 });
 
 // Read Third-Party licenses text
-ipcMain.handle('app:getThirdPartyLicenses', async () => {
+handleSecureIpc('app:getThirdPartyLicenses', async () => {
   try {
     const candidatePaths = [
       path.join(process.resourcesPath, '../THIRD_PARTY_LICENSES.txt'),
