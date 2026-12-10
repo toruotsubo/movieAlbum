@@ -354,8 +354,18 @@ function registerMediaProtocol() {
         'Accept-Ranges': 'bytes',
         'X-Content-Type-Options': 'nosniff',
         'Access-Control-Allow-Origin': allowedOrigin,
+        'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+        'Access-Control-Allow-Headers': 'Range',
+        'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges',
         Vary: 'Origin',
       };
+
+      if (request.method === 'OPTIONS') {
+        return new Response(null, {
+          status: 204,
+          headers: baseHeaders,
+        });
+      }
 
       // Non-range request (e.g. images or full file download)
       if (!rangeHeader) {
