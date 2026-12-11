@@ -212,72 +212,75 @@ function MovieDetailContent() {
         >
           {/* Controls Overlay (Aspect 16:9, matching the thumbnail hero card) */}
           {totalCount > 1 && (
-            <div className="absolute top-0 left-0 right-0 pointer-events-none z-20 min-[1600px]:right-auto min-[1600px]:w-[calc(50%-1rem)]">
-              <div className="relative aspect-video w-full max-w-[720px] mx-auto min-[1600px]:max-w-none pointer-events-none">
-                {/* Previous Slide Button */}
-                <button
-                  type="button"
-                  onClick={handlePrev}
-                  disabled={safeIndex === 0}
-                  title={t('slider_prev')}
-                  aria-label={t('slider_prev')}
-                  className={clsx(
-                    'pointer-events-auto absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full flex items-center justify-center transition-all select-none',
-                    safeIndex === 0
-                      ? 'opacity-20 cursor-not-allowed bg-slate-950/70 text-slate-500 border border-slate-800'
-                      : 'bg-slate-950/80 hover:bg-blue-600 text-white border border-slate-700/80 hover:border-blue-400 shadow-xl backdrop-blur-md active:scale-95 cursor-pointer'
-                  )}
-                >
-                  <ChevronLeft className="w-5 h-5" />
-                </button>
+            <div className="absolute top-0 left-0 right-0 pointer-events-none z-20 grid grid-cols-1 min-[1600px]:grid-cols-2 gap-6 min-[1600px]:gap-8">
+              <div className="grid grid-cols-1 sm:grid-cols-[180px_minmax(0,1fr)] gap-4">
+                <div className="hidden sm:block" />
+                <div className="relative aspect-video w-full pointer-events-none">
+                  {/* Previous Slide Button */}
+                  <button
+                    type="button"
+                    onClick={handlePrev}
+                    disabled={safeIndex === 0}
+                    title={t('slider_prev')}
+                    aria-label={t('slider_prev')}
+                    className={clsx(
+                      'pointer-events-auto absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full flex items-center justify-center transition-all select-none',
+                      safeIndex === 0
+                        ? 'opacity-20 cursor-not-allowed bg-slate-950/70 text-slate-500 border border-slate-800'
+                        : 'bg-slate-950/80 hover:bg-blue-600 text-white border border-slate-700/80 hover:border-blue-400 shadow-xl backdrop-blur-md active:scale-95 cursor-pointer'
+                    )}
+                  >
+                    <ChevronLeft className="w-5 h-5" />
+                  </button>
 
-                {/* Next Slide Button */}
-                <button
-                  type="button"
-                  onClick={handleNext}
-                  disabled={safeIndex === totalCount - 1}
-                  title={t('slider_next')}
-                  aria-label={t('slider_next')}
-                  className={clsx(
-                    'pointer-events-auto absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full flex items-center justify-center transition-all select-none',
-                    safeIndex === totalCount - 1
-                      ? 'opacity-20 cursor-not-allowed bg-slate-950/70 text-slate-500 border border-slate-800'
-                      : 'bg-slate-950/80 hover:bg-blue-600 text-white border border-slate-700/80 hover:border-blue-400 shadow-xl backdrop-blur-md active:scale-95 cursor-pointer'
-                  )}
-                >
-                  <ChevronRight className="w-5 h-5" />
-                </button>
+                  {/* Next Slide Button */}
+                  <button
+                    type="button"
+                    onClick={handleNext}
+                    disabled={safeIndex === totalCount - 1}
+                    title={t('slider_next')}
+                    aria-label={t('slider_next')}
+                    className={clsx(
+                      'pointer-events-auto absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full flex items-center justify-center transition-all select-none',
+                      safeIndex === totalCount - 1
+                        ? 'opacity-20 cursor-not-allowed bg-slate-950/70 text-slate-500 border border-slate-800'
+                        : 'bg-slate-950/80 hover:bg-blue-600 text-white border border-slate-700/80 hover:border-blue-400 shadow-xl backdrop-blur-md active:scale-95 cursor-pointer'
+                    )}
+                  >
+                    <ChevronRight className="w-5 h-5" />
+                  </button>
 
-                {/* Group Count Badge */}
-                <div
-                  className="pointer-events-auto absolute top-3 right-3 px-3 py-1 rounded-full bg-slate-950/50 backdrop-blur-md text-xs font-semibold text-blue-400 border border-blue-500/30 flex items-center select-none shadow-md"
-                  title={t('movies_list_group_badge', { count: totalCount })}
-                >
-                  <span>
-                    {safeIndex + 1} / {totalCount}
-                  </span>
-                </div>
+                  {/* Group Count Badge */}
+                  <div
+                    className="pointer-events-auto absolute top-3 right-3 px-3 py-1 rounded-full bg-slate-950/50 backdrop-blur-md text-xs font-semibold text-blue-400 border border-blue-500/30 flex items-center select-none shadow-md"
+                    title={t('movies_list_group_badge', { count: totalCount })}
+                  >
+                    <span>
+                      {safeIndex + 1} / {totalCount}
+                    </span>
+                  </div>
 
-                {/* Dot Indicators */}
-                <div className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-950/40 backdrop-blur-sm select-none">
-                  {groupMovies.map((_, dotIdx) => (
-                    <button
-                      key={dotIdx}
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        changeSlide(dotIdx);
-                      }}
-                      title={`${dotIdx + 1} / ${totalCount}`}
-                      aria-label={`Slide ${dotIdx + 1}`}
-                      className={clsx(
-                        'h-1.5 rounded-full transition-all duration-300 cursor-pointer',
-                        dotIdx === safeIndex
-                          ? 'w-5 bg-blue-500 shadow-sm shadow-blue-500/50'
-                          : 'w-1.5 bg-slate-400/50 hover:bg-slate-300'
-                      )}
-                    />
-                  ))}
+                  {/* Dot Indicators */}
+                  <div className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-950/40 backdrop-blur-sm select-none">
+                    {groupMovies.map((_, dotIdx) => (
+                      <button
+                        key={dotIdx}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          changeSlide(dotIdx);
+                        }}
+                        title={`${dotIdx + 1} / ${totalCount}`}
+                        aria-label={`Slide ${dotIdx + 1}`}
+                        className={clsx(
+                          'h-1.5 rounded-full transition-all duration-300 cursor-pointer',
+                          dotIdx === safeIndex
+                            ? 'w-5 bg-blue-500 shadow-sm shadow-blue-500/50'
+                            : 'w-1.5 bg-slate-400/50 hover:bg-slate-300'
+                        )}
+                      />
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
@@ -290,6 +293,9 @@ function MovieDetailContent() {
           >
             {groupMovies.map((item, index) => {
               const itemImageSrc = formatMediaUrl(item.summary_image_path);
+              const timelineImageSrc = formatMediaUrl(item.timeline_image_path);
+              const isGeneratingTimeline = generatingTimelineIds.includes(item.id);
+              const hasTimeline = Boolean(timelineImageSrc || isGeneratingTimeline);
               const isCurrent = index === safeIndex;
 
               return (
@@ -298,87 +304,113 @@ function MovieDetailContent() {
                 isCurrent={isCurrent}
                 className="w-full shrink-0 grid grid-cols-1 min-[1600px]:grid-cols-2 gap-6 min-[1600px]:gap-8 items-start"
               >
-                  {/* Column 1: Video Hero, Technical Specs, File Path */}
+                  {/* Column 1: Technical Specs & Media Grid (2 cols x 2 rows), File Path */}
                   <div className="space-y-6">
-                    {/* Summary Image Hero Card (720px × 405px Aspect Ratio) */}
-                    <div
-                      role="button"
-                      tabIndex={isCurrent ? 0 : -1}
-                      onClick={() => openMoviePlayer(item.file_path)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          openMoviePlayer(item.file_path);
-                        }
-                      }}
-                      className="relative aspect-video w-full max-w-[720px] mx-auto min-[1600px]:max-w-none rounded-2xl overflow-hidden bg-slate-200 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer group shadow-xl dark:shadow-2xl select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-inset"
-                      title={t('movies_list_play_tooltip')}
-                      aria-label={t('movies_list_play_tooltip')}
-                    >
-                      {itemImageSrc ? (
-                        <img
-                          src={itemImageSrc}
-                          alt={item.title || 'Summary'}
-                          draggable={false}
-                          loading="lazy"
-                          decoding="async"
-                          className="w-full h-full object-cover group-hover:scale-105 group-focus-visible:scale-105 transition-transform duration-300 pointer-events-none"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 dark:text-slate-600 bg-slate-100 dark:bg-slate-900 select-none">
-                          <Film className="w-12 h-12 mb-2 opacity-40" />
-                          <span className="text-sm">{t('detail_no_summary_img')}</span>
+                    {/* 2-Column x 2-Row Section: Left = Vertical Technical Specs, Right = Thumbnail (Top) + Timeline (Bottom) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-[180px_minmax(0,1fr)] gap-4">
+                      {/* Left Column (Top & Bottom): Technical Properties stacked vertically */}
+                      <div className="order-2 sm:order-1 grid grid-cols-2 sm:flex sm:flex-col gap-3 sm:gap-5 p-4 rounded-xl bg-slate-100/90 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800/80 shadow-inner select-none">
+                        <div className="flex items-center gap-2.5">
+                          <Clock className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0" />
+                          <div className="min-w-0">
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 block font-medium">{t('field_duration')}</span>
+                            <span className="text-sm font-semibold text-slate-800 dark:text-slate-200 font-mono truncate block">
+                              {formatDuration(item.duration)}
+                            </span>
+                          </div>
                         </div>
-                      )}
 
-                      {/* Play Overlay */}
-                      <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex items-center justify-center select-none">
-                        <div className="p-3 rounded-full bg-blue-600/90 text-white shadow-lg backdrop-blur-sm transform group-hover:scale-110 group-focus-visible:scale-110 transition-transform">
-                          <Play className="w-6 h-6 fill-current" />
+                        <div className="flex items-center gap-2.5">
+                          <Monitor className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0" />
+                          <div className="min-w-0">
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 block font-medium">{t('field_resolution')}</span>
+                            <span className="text-sm font-semibold text-slate-800 dark:text-slate-200 font-mono truncate block">
+                              {formatResolution(item.width, item.height)}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                    </div>
 
-                    {/* Technical Properties Bar (動画の長さ, 画面サイズ, フレームレート, ファイルサイズ) */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 rounded-xl bg-slate-100/90 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800/80 shadow-inner select-none">
-                      <div className="flex items-center gap-2.5">
-                        <Clock className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0" />
-                        <div className="min-w-0">
-                          <span className="text-[11px] text-slate-500 dark:text-slate-400 block font-medium">{t('field_duration')}</span>
-                          <span className="text-sm font-semibold text-slate-800 dark:text-slate-200 font-mono truncate block">
-                            {formatDuration(item.duration)}
-                          </span>
+                        <div className="flex items-center gap-2.5">
+                          <Gauge className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0" />
+                          <div className="min-w-0">
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 block font-medium">{t('field_frame_rate')}</span>
+                            <span className="text-sm font-semibold text-slate-800 dark:text-slate-200 font-mono truncate block">
+                              {formatFrameRate(item.frame_rate)}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2.5">
+                          <HardDrive className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0" />
+                          <div className="min-w-0">
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 block font-medium">{t('field_file_size')}</span>
+                            <span className="text-sm font-semibold text-slate-800 dark:text-slate-200 font-mono truncate block">
+                              {formatFileSize(item.file_size)}
+                            </span>
+                          </div>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2.5">
-                        <Monitor className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0" />
-                        <div className="min-w-0">
-                          <span className="text-[11px] text-slate-500 dark:text-slate-400 block font-medium">{t('field_resolution')}</span>
-                          <span className="text-sm font-semibold text-slate-800 dark:text-slate-200 font-mono truncate block">
-                            {formatResolution(item.width, item.height)}
-                          </span>
-                        </div>
-                      </div>
+                      {/* Right Column: Top = Thumbnail Image, Bottom = Timeline Thumbnail Image (Same Width) */}
+                      <div className="order-1 sm:order-2 flex flex-col gap-4 min-w-0">
+                        {/* Summary Image Hero Card (720px × 405px Aspect Ratio) */}
+                        <div
+                          role="button"
+                          tabIndex={isCurrent ? 0 : -1}
+                          onClick={() => openMoviePlayer(item.file_path)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              openMoviePlayer(item.file_path);
+                            }
+                          }}
+                          className="relative aspect-video w-full rounded-2xl overflow-hidden bg-slate-200 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer group shadow-xl dark:shadow-2xl select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-inset"
+                          title={t('movies_list_play_tooltip')}
+                          aria-label={t('movies_list_play_tooltip')}
+                        >
+                          {itemImageSrc ? (
+                            <img
+                              src={itemImageSrc}
+                              alt={item.title || 'Summary'}
+                              draggable={false}
+                              loading="lazy"
+                              decoding="async"
+                              className="w-full h-full object-cover group-hover:scale-105 group-focus-visible:scale-105 transition-transform duration-300 pointer-events-none"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 dark:text-slate-600 bg-slate-100 dark:bg-slate-900 select-none">
+                              <Film className="w-12 h-12 mb-2 opacity-40" />
+                              <span className="text-sm">{t('detail_no_summary_img')}</span>
+                            </div>
+                          )}
 
-                      <div className="flex items-center gap-2.5">
-                        <Gauge className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0" />
-                        <div className="min-w-0">
-                          <span className="text-[11px] text-slate-500 dark:text-slate-400 block font-medium">{t('field_frame_rate')}</span>
-                          <span className="text-sm font-semibold text-slate-800 dark:text-slate-200 font-mono truncate block">
-                            {formatFrameRate(item.frame_rate)}
-                          </span>
+                          {/* Play Overlay */}
+                          <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex items-center justify-center select-none">
+                            <div className="p-3 rounded-full bg-blue-600/90 text-white shadow-lg backdrop-blur-sm transform group-hover:scale-110 group-focus-visible:scale-110 transition-transform">
+                              <Play className="w-6 h-6 fill-current" />
+                            </div>
+                          </div>
                         </div>
-                      </div>
 
-                      <div className="flex items-center gap-2.5">
-                        <HardDrive className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0" />
-                        <div className="min-w-0">
-                          <span className="text-[11px] text-slate-500 dark:text-slate-400 block font-medium">{t('field_file_size')}</span>
-                          <span className="text-sm font-semibold text-slate-800 dark:text-slate-200 font-mono truncate block">
-                            {formatFileSize(item.file_size)}
-                          </span>
-                        </div>
+                        {/* 8-point Timeline Composite Screenshot */}
+                        {hasTimeline && (
+                          <div className="w-full rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-lg select-none">
+                            {timelineImageSrc ? (
+                              <img
+                                src={timelineImageSrc}
+                                alt={item.title || 'Timeline'}
+                                draggable={false}
+                                loading="lazy"
+                                decoding="async"
+                                className="w-full h-auto block pointer-events-none"
+                              />
+                            ) : (
+                              <div className="w-full py-8 flex items-center justify-center bg-slate-100 dark:bg-slate-900/80 text-slate-400">
+                                <div className="w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -502,34 +534,6 @@ function MovieDetailContent() {
                           </div>
                         </div>
                       )}
-
-                      {/* 8-point Timeline Composite Screenshot */}
-                      {(() => {
-                        const timelineImageSrc = formatMediaUrl(item.timeline_image_path);
-                        const isGeneratingTimeline = generatingTimelineIds.includes(item.id);
-                        if (!timelineImageSrc && !isGeneratingTimeline) return null;
-
-                        return (
-                          <div className="sm:col-span-2">
-                            <div className="w-full rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-lg select-none">
-                              {timelineImageSrc ? (
-                                <img
-                                  src={timelineImageSrc}
-                                  alt={item.title || 'Timeline'}
-                                  draggable={false}
-                                  loading="lazy"
-                                  decoding="async"
-                                  className="w-full h-auto block pointer-events-none"
-                                />
-                              ) : (
-                                <div className="w-full py-8 flex items-center justify-center bg-slate-100 dark:bg-slate-900/80 text-slate-400">
-                                  <div className="w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })()}
                     </div>
                   </div>
                 </SlideItem>
