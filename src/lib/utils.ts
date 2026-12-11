@@ -1,4 +1,11 @@
-import { Movie, AppSettings, ALL_BASE_FIELDS, KeyItemGroup } from './types';
+import {
+  Movie,
+  AppSettings,
+  ALL_BASE_FIELDS,
+  KeyItemGroup,
+  GroupingFieldId,
+  GROUPING_FIELD_IDS,
+} from './types';
 
 export function formatMediaUrl(
   filePath: string | null | undefined,
@@ -296,8 +303,131 @@ export function getKeyFieldLabel(
   return base ? tFunc(`field_${base.id}` as any) : tFunc('field_key_item');
 }
 
+const ALLOWED_GROUPING_FIELD_SET = new Set<string>(GROUPING_FIELD_IDS);
+
+function isCustomFieldActive(
+  fieldId: string,
+  settings?: Pick<AppSettings, 'custom_field_1_name' | 'custom_field_2_name' | 'custom_field_3_name'> | null
+): boolean {
+  if (!settings) return true;
+  if (fieldId === 'custom_field_1') return Boolean(settings.custom_field_1_name?.trim());
+  if (fieldId === 'custom_field_2') return Boolean(settings.custom_field_2_name?.trim());
+  if (fieldId === 'custom_field_3') return Boolean(settings.custom_field_3_name?.trim());
+  return true;
+}
+
 /**
- * Check if two movies share identical attributes for grouping
+ * Derive normalized grouping condition fields (excluding 'rating', treating year+date as 'release').
+ * When groupingFields is unset (legacy DB), derives equivalent fields from legacy rules + keyFields.
+ */
+export function normalizeGroupingFields(
+  groupingFields?: readonly string[] | null,
+  keyFields?: readonly string[] | null,
+  settings?: Pick<AppSettings, 'custom_field_1_name' | 'custom_field_2_name' | 'custom_field_3_name'> | null
+): GroupingFieldId[] {
+  const selected = new Set<GroupingFieldId>();
+
+  if (Array.isArray(groupingFields) && groupingFields.length > 0) {
+    for (const raw of groupingFields) {
+      if (raw === 'release_year' || raw === 'release_date') {
+        selected.add('release');
+      } else if (ALLOWED_GROUPING_FIELD_SET.has(raw) && isCustomFieldActive(raw, settings)) {
+        selected.add(raw as GroupingFieldId);
+      }
+    }
+  } else {
+    // Legacy compatibility: title + genre + release (year & date) + key_fields (excluding rating)
+    selected.add('title');
+    selected.add('genre');
+    selected.add('release');
+    if (Array.isArray(keyFields)) {
+      for (const kf of keyFields) {
+        if (kf === 'rating') continue;
+        if (kf === 'release_year' || kf === 'release_date') {
+          selected.add('release');
+        } else if (ALLOWED_GROUPING_FIELD_SET.has(kf) && isCustomFieldActive(kf, settings)) {
+          selected.add(kf as GroupingFieldId);
+        }
+      }
+    }
+  }
+
+  const ordered = GROUPING_FIELD_IDS.filter((id) => selected.has(id));
+  return ordered.length > 0 ? ordered : ['title'];
+}
+
+/**
+ * Get display label for a grouping condition field ID
+ */
+export function getGroupingFieldLabel(
+  fieldId: GroupingFieldId,
+  settings: AppSettings | null,
+  tFunc: (k: any, params?: Record<string, string | number>) => string
+): string {
+  if (fieldId === 'release') {
+    return tFunc('field_release_full');
+  }
+  return getKeyFieldLabel(fieldId, settings, tFunc);
+}
+
+const MULTI_VALUE_GROUPING_FIELDS = new Set<GroupingFieldId>([
+  'genre',
+  'cast',
+  'custom_field_1',
+  'custom_field_2',
+  'custom_field_3',
+]);
+
+function normalizeMultiValueGroupingField(val: unknown): string[] | null {
+  if (val === null || val === undefined) return null;
+  const parts = Array.from(
+    new Set(
+      String(val)
+        .split(/[,、，]/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    )
+  ).sort();
+  return parts.length > 0 ? parts : null;
+}
+
+/**
+ * Check if two movies share identical values for all configured grouping fields.
+ * Multi-value fields (genre, cast, custom fields) are compared as order-insensitive sets,
+ * ignoring separator style (comma / ideographic comma) and surrounding whitespace.
+ */
+export function isMatchingGroupingFields(
+  movieA: Movie,
+  movieB: Movie,
+  groupingFields: readonly GroupingFieldId[]
+): boolean {
+  if (!groupingFields || groupingFields.length === 0) return false;
+
+  for (const field of groupingFields) {
+    if (field === 'release') {
+      if ((movieA.release_year || null) !== (movieB.release_year || null)) return false;
+      if ((movieA.release_date || null) !== (movieB.release_date || null)) return false;
+    } else if (MULTI_VALUE_GROUPING_FIELDS.has(field)) {
+      const valsA = normalizeMultiValueGroupingField((movieA as any)[field]);
+      const valsB = normalizeMultiValueGroupingField((movieB as any)[field]);
+      if (valsA === null && valsB === null) continue;
+      if (valsA === null || valsB === null || valsA.length !== valsB.length) return false;
+      for (let i = 0; i < valsA.length; i++) {
+        if (valsA[i] !== valsB[i]) return false;
+      }
+    } else {
+      const rawA = (movieA as any)[field];
+      const rawB = (movieB as any)[field];
+      const valA = typeof rawA === 'string' ? rawA.trim() || null : rawA || null;
+      const valB = typeof rawB === 'string' ? rawB.trim() || null : rawB || null;
+      if (valA !== valB) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Check if two movies share identical attributes under legacy grouping rules
  */
 export function isMatchingGroupMovie(
   movieA: Movie,
@@ -356,17 +486,27 @@ export function sortMoviesByFileName(movies: Movie[]): Movie[] {
 }
 
 /**
- * Get all movies belonging to the same group as targetMovie, sorted by file_name
+ * Get all movies belonging to the same group as targetMovie, sorted by file_name.
+ * Uses persisted group_id so existing groups are unaffected when grouping settings change.
  */
 export function getGroupMatches(
   targetMovie: Movie,
   allMovies: Movie[],
-  keyFields: string[]
+  keyFields: string[] = []
 ): Movie[] {
+  if (targetMovie.group_id) {
+    const matches = allMovies.filter(
+      (m) => m.id === targetMovie.id || m.group_id === targetMovie.group_id
+    );
+    return sortMoviesByFileName(matches);
+  }
+
+  // Fallback for legacy unmigrated records without group_id
   const matches = allMovies.filter((m) => {
     if (m.id === targetMovie.id) return true;
+    if (m.group_id) return false;
 
-    // 後方互換: 既存の親子関係があれば同一グループと判定
+    // Legacy parent_movie_id relationship
     if (targetMovie.parent_movie_id && (m.id === targetMovie.parent_movie_id || m.parent_movie_id === targetMovie.parent_movie_id)) {
       return true;
     }
@@ -374,7 +514,7 @@ export function getGroupMatches(
       return true;
     }
 
-    // 属性マッチ（両者ともグループ化有効時）
+    // Legacy attribute match (only when both lack group_id and both are grouped)
     if (targetMovie.is_grouped && m.is_grouped) {
       return isMatchingGroupMovie(targetMovie, m, keyFields);
     }
@@ -389,14 +529,32 @@ export function getGroupMatches(
 /**
  * Group all movies into groups (each group sorted by file_name)
  */
-export function groupAllMovies(movies: Movie[], keyFields: string[]): Movie[][] {
+export function groupAllMovies(movies: Movie[], keyFields: string[] = []): Movie[][] {
   const visited = new Set<number>();
   const groups: Movie[][] = [];
+  const moviesByGroupId = new Map<string, Movie[]>();
+
+  for (const movie of movies) {
+    if (movie.group_id) {
+      const list = moviesByGroupId.get(movie.group_id);
+      if (list) {
+        list.push(movie);
+      } else {
+        moviesByGroupId.set(movie.group_id, [movie]);
+      }
+    }
+  }
 
   for (const movie of movies) {
     if (visited.has(movie.id)) continue;
 
-    const group = getGroupMatches(movie, movies, keyFields);
+    let group: Movie[];
+    if (movie.group_id) {
+      group = sortMoviesByFileName(moviesByGroupId.get(movie.group_id) || [movie]);
+    } else {
+      group = getGroupMatches(movie, movies, keyFields);
+    }
+
     for (const m of group) {
       visited.add(m.id);
     }

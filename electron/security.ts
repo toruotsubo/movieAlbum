@@ -3,6 +3,7 @@ import fs from 'fs';
 import { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import {
   CreateMovieInput,
+  GroupingFieldId,
   SaveSettingsInput,
   UpdateMovieInput,
 } from '../src/lib/types';
@@ -59,6 +60,16 @@ const ALLOWED_AUTOCOMPLETE_FIELDS = new Set([
   'cast',
   'release_year',
   'release_date',
+  'custom_field_1',
+  'custom_field_2',
+  'custom_field_3',
+]);
+
+const ALLOWED_GROUPING_FIELDS = new Set<GroupingFieldId>([
+  'title',
+  'genre',
+  'cast',
+  'release',
   'custom_field_1',
   'custom_field_2',
   'custom_field_3',
@@ -357,6 +368,15 @@ export function sanitizeSettingsInput(input: unknown): SaveSettingsInput {
       )
     );
   }
+  if (Array.isArray(raw.grouping_fields)) {
+    const filtered = raw.grouping_fields.filter(
+      (f): f is GroupingFieldId =>
+        typeof f === 'string' && ALLOWED_GROUPING_FIELDS.has(f as GroupingFieldId)
+    );
+    if (filtered.length > 0) {
+      clean.grouping_fields = Array.from(new Set(filtered));
+    }
+  }
   if (raw.language === null) {
     clean.language = null;
   } else if (typeof raw.language === 'string' && ALLOWED_LANGUAGES.has(raw.language)) {
@@ -492,6 +512,9 @@ function applyOptionalMovieFields(
   }
   if (typeof raw.is_grouped === 'boolean') {
     target.is_grouped = raw.is_grouped;
+  }
+  if (raw.group_id !== undefined) {
+    target.group_id = sanitizeNullableString(raw.group_id, 128);
   }
   if (raw.parent_movie_id !== undefined) {
     const pid = sanitizeNullableNumber(raw.parent_movie_id, 1, Number.MAX_SAFE_INTEGER);

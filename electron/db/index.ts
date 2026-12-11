@@ -1,5 +1,6 @@
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { app } from 'electron';
 import {
   AppSettings,
@@ -14,7 +15,13 @@ import {
   DatabaseInfo,
   DatabaseState,
 } from '../../src/lib/types';
-import { getSplitValues, getKanaForCast } from '../../src/lib/utils';
+import {
+  getSplitValues,
+  getKanaForCast,
+  normalizeGroupingFields,
+  isMatchingGroupingFields,
+  isMatchingGroupMovie,
+} from '../../src/lib/utils';
 import {
   isUnsafeObjectKey,
   normalizeComparablePath,
@@ -228,6 +235,8 @@ function loadDatabaseFile(filePath: string, defaultName: string): JsonDatabaseSc
   }
   loadedDb.keyRatings = createSafeRecord<number>(loadedDb.keyRatings);
   loadedDb.keyTags = createSafeRecord<string>(loadedDb.keyTags);
+
+  migrateDatabaseGrouping(loadedDb);
 
   return loadedDb;
 }
@@ -465,73 +474,215 @@ export function deleteDatabase(id: string): { state: DatabaseState; settings: Ap
   };
 }
 
-/**
- * Check if two movies have matching group attributes
- */
-function isMatchingGroupAttributes(movieA: Movie, movieB: Movie, keyFields: string[]): boolean {
-  if ((movieA.title || null) !== (movieB.title || null)) return false;
-  if ((movieA.genre || null) !== (movieB.genre || null)) return false;
-  if ((movieA.release_year || null) !== (movieB.release_year || null)) return false;
-  if ((movieA.release_date || null) !== (movieB.release_date || null)) return false;
-
-  for (const kf of keyFields) {
-    if (((movieA as any)[kf] || null) !== ((movieB as any)[kf] || null)) return false;
-  }
-  return true;
+function generateGroupId(): string {
+  return `grp_${crypto.randomUUID()}`;
 }
 
 /**
- * Synchronize grouping relationships for a movie
+ * Migrate legacy databases:
+ * 1. Initialize settings.grouping_fields from legacy rules if unset.
+ * 2. Freeze existing legacy groups (parent_movie_id / is_grouped attribute matches)
+ *    into explicit persisted group_id values so future setting changes never affect them.
+ */
+function migrateDatabaseGrouping(db: JsonDatabaseSchema): void {
+  if (!Array.isArray(db.settings.grouping_fields) || db.settings.grouping_fields.length === 0) {
+    db.settings.grouping_fields = normalizeGroupingFields(
+      null,
+      db.settings.key_fields,
+      db.settings
+    );
+  } else {
+    db.settings.grouping_fields = normalizeGroupingFields(
+      db.settings.grouping_fields,
+      db.settings.key_fields,
+      db.settings
+    );
+  }
+
+  const movies = db.movies || [];
+  const hasLegacyGrouped = movies.some(
+    (m) =>
+      !m.group_id &&
+      (m.is_grouped || (m.parent_movie_id !== null && m.parent_movie_id !== undefined))
+  );
+
+  if (hasLegacyGrouped) {
+    const legacyKeyFields = db.settings.key_fields || ['genre'];
+    const visited = new Set<number>();
+
+    const isLegacyLinked = (a: Movie, b: Movie): boolean => {
+      if (a.group_id && b.group_id) {
+        return a.group_id === b.group_id;
+      }
+      if (
+        a.parent_movie_id === b.id ||
+        b.parent_movie_id === a.id ||
+        (a.parent_movie_id != null && a.parent_movie_id === b.parent_movie_id)
+      ) {
+        return true;
+      }
+      if (!a.group_id && !b.group_id && a.is_grouped && b.is_grouped) {
+        return isMatchingGroupMovie(a, b, legacyKeyFields);
+      }
+      return false;
+    };
+
+    for (const startMovie of movies) {
+      if (visited.has(startMovie.id)) continue;
+
+      const component: Movie[] = [];
+      const queue: Movie[] = [startMovie];
+      visited.add(startMovie.id);
+
+      while (queue.length > 0) {
+        const curr = queue.shift()!;
+        component.push(curr);
+
+        for (const candidate of movies) {
+          if (visited.has(candidate.id)) continue;
+          if (isLegacyLinked(curr, candidate)) {
+            visited.add(candidate.id);
+            queue.push(candidate);
+          }
+        }
+      }
+
+      const existingGroupId = component.find((m) => m.group_id)?.group_id || null;
+      const shouldBeGrouped =
+        component.length > 1 ||
+        Boolean(existingGroupId) ||
+        component.some((m) => Boolean(m.is_grouped));
+
+      if (shouldBeGrouped) {
+        const gid = existingGroupId || generateGroupId();
+        for (const m of component) {
+          m.group_id = gid;
+          m.is_grouped = true;
+          m.parent_movie_id = null;
+        }
+      } else {
+        for (const m of component) {
+          m.group_id = null;
+          m.is_grouped = false;
+          m.parent_movie_id = null;
+        }
+      }
+    }
+  }
+
+  for (const m of movies) {
+    if (m.group_id === undefined) {
+      m.group_id = null;
+    }
+  }
+}
+
+/**
+ * Synchronize grouping relationships for a movie using persisted group_id values
+ * and the user's configured grouping_fields.
  */
 function syncGroupingForMovie(movie: Movie, oldMovie?: Movie): void {
   if (!jsonDb) return;
-  const keyFields = jsonDb.settings.key_fields || ['genre'];
+  const now = new Date().toISOString();
+  const groupingFields = normalizeGroupingFields(
+    jsonDb.settings.grouping_fields,
+    jsonDb.settings.key_fields,
+    jsonDb.settings
+  );
 
   if (movie.is_grouped) {
-    for (const m of jsonDb.movies) {
-      if (m.id === movie.id) continue;
-      if (isMatchingGroupAttributes(movie, m, keyFields)) {
-        m.is_grouped = true;
-        m.parent_movie_id = movie.id;
-        m.updated_at = new Date().toISOString();
-      }
-    }
-    movie.parent_movie_id = null;
-  } else {
-    const wasGrouped = Boolean(
-      oldMovie?.is_grouped ||
-      oldMovie?.parent_movie_id ||
-      movie.parent_movie_id ||
-      (oldMovie && jsonDb.movies.some((m) => m.parent_movie_id === oldMovie.id)) ||
-      jsonDb.movies.some((m) => m.parent_movie_id === movie.id)
+    const oldGroupId = oldMovie?.group_id || null;
+    const oldGroupHasOthers = Boolean(
+      oldGroupId && jsonDb.movies.some((m) => m.id !== movie.id && m.group_id === oldGroupId)
+    );
+    const wasInExistingGroup = Boolean(oldMovie?.is_grouped && oldGroupId && oldGroupHasOthers);
+    const groupingAttrsUnchanged = Boolean(
+      oldMovie && isMatchingGroupingFields(movie, oldMovie, groupingFields)
     );
 
-    if (wasGrouped) {
-      const targetOld = oldMovie || movie;
-      for (const m of jsonDb.movies) {
-        if (m.id === movie.id) continue;
+    // Keep existing multi-movie group membership intact when editing unrelated fields
+    if (wasInExistingGroup && groupingAttrsUnchanged) {
+      movie.group_id = oldGroupId;
+      movie.is_grouped = true;
+      movie.parent_movie_id = null;
+      return;
+    }
 
-        // 1. 旧親子関係で紐づいていた動画
-        const isChildOfThis = m.parent_movie_id === targetOld.id || m.parent_movie_id === movie.id;
-        const isParentOrSibling = Boolean(
-          targetOld.parent_movie_id &&
-          (m.id === targetOld.parent_movie_id || m.parent_movie_id === targetOld.parent_movie_id)
-        );
+    const matched = jsonDb.movies.filter(
+      (m) => m.id !== movie.id && isMatchingGroupingFields(movie, m, groupingFields)
+    );
 
-        // 2. 属性が一致し、グループ化されていた動画
-        const isMatchingAndGrouped =
-          (m.is_grouped || m.parent_movie_id !== null) &&
-          isMatchingGroupAttributes(targetOld, m, keyFields);
+    if (matched.length === 0) {
+      movie.group_id = oldGroupId && !oldGroupHasOthers ? oldGroupId : generateGroupId();
+      movie.is_grouped = true;
+      movie.parent_movie_id = null;
+      return;
+    }
 
-        if (isChildOfThis || isParentOrSibling || isMatchingAndGrouped) {
-          m.is_grouped = false;
-          m.parent_movie_id = null;
-          m.updated_at = new Date().toISOString();
+    // Plan A: If matching movies already belong to an existing group, join that group_id
+    const matchedGroupIds = new Set<string>();
+    for (const m of matched) {
+      if (m.group_id) {
+        matchedGroupIds.add(m.group_id);
+      }
+    }
+
+    let targetGroupId: string;
+    if (matchedGroupIds.size > 0) {
+      targetGroupId = matchedGroupIds.values().next().value as string;
+      if (matchedGroupIds.size > 1) {
+        for (const m of jsonDb.movies) {
+          if (m.id === movie.id) continue;
+          if (m.group_id && matchedGroupIds.has(m.group_id) && m.group_id !== targetGroupId) {
+            m.group_id = targetGroupId;
+            m.is_grouped = true;
+            m.parent_movie_id = null;
+            m.updated_at = now;
+          }
         }
+      }
+    } else {
+      targetGroupId = oldGroupId && !oldGroupHasOthers ? oldGroupId : generateGroupId();
+    }
+
+    for (const m of matched) {
+      if (m.group_id !== targetGroupId || !m.is_grouped || m.parent_movie_id !== null) {
+        m.group_id = targetGroupId;
+        m.is_grouped = true;
+        m.parent_movie_id = null;
+        m.updated_at = now;
+      }
+    }
+
+    movie.group_id = targetGroupId;
+    movie.is_grouped = true;
+    movie.parent_movie_id = null;
+  } else {
+    // Turning grouping OFF ungroups all members in the same group (current behavior)
+    const targetGroupId = oldMovie?.group_id || movie.group_id || null;
+    const targetOld = oldMovie || movie;
+
+    for (const m of jsonDb.movies) {
+      if (m.id === movie.id) continue;
+
+      const isSamePersistedGroup = Boolean(targetGroupId && m.group_id === targetGroupId);
+      const isLegacyChild =
+        m.parent_movie_id === targetOld.id || m.parent_movie_id === movie.id;
+      const isLegacyParentOrSibling = Boolean(
+        targetOld.parent_movie_id &&
+          (m.id === targetOld.parent_movie_id || m.parent_movie_id === targetOld.parent_movie_id)
+      );
+
+      if (isSamePersistedGroup || isLegacyChild || isLegacyParentOrSibling) {
+        m.is_grouped = false;
+        m.group_id = null;
+        m.parent_movie_id = null;
+        m.updated_at = now;
       }
     }
 
     movie.is_grouped = false;
+    movie.group_id = null;
     movie.parent_movie_id = null;
   }
 }
@@ -577,9 +728,8 @@ export function saveAppSettings(rawInput: SaveSettingsInput): AppSettings {
 
   const oldKeyFields = jsonDb!.settings.key_fields || ['genre'];
   const newKeyFields = input.key_fields || oldKeyFields;
-  const keyFieldsChanged = JSON.stringify(oldKeyFields) !== JSON.stringify(newKeyFields);
 
-  jsonDb!.settings = {
+  const nextSettingsCandidate: AppSettings = {
     ...jsonDb!.settings,
     ...input,
     id: jsonDb!.settings.id,
@@ -609,13 +759,15 @@ export function saveAppSettings(rawInput: SaveSettingsInput): AppSettings {
     theme: input.theme !== undefined ? input.theme : jsonDb!.settings.theme || 'dark',
   };
 
-  if (keyFieldsChanged) {
-    for (const m of jsonDb!.movies) {
-      if (m.is_grouped) {
-        syncGroupingForMovie(m);
-      }
-    }
-  }
+  nextSettingsCandidate.grouping_fields = normalizeGroupingFields(
+    input.grouping_fields !== undefined
+      ? input.grouping_fields
+      : jsonDb!.settings.grouping_fields,
+    newKeyFields,
+    nextSettingsCandidate
+  );
+
+  jsonDb!.settings = nextSettingsCandidate;
 
   saveDatabase();
   return jsonDb!.settings;
@@ -683,6 +835,7 @@ export function addMovie(rawMovie: CreateMovieInput): Movie {
     frame_rate: movie.frame_rate !== undefined ? movie.frame_rate : null,
     file_size: movie.file_size !== undefined ? movie.file_size : null,
     is_grouped: movie.is_grouped !== undefined ? movie.is_grouped : false,
+    group_id: movie.group_id !== undefined ? movie.group_id : null,
     parent_movie_id: movie.parent_movie_id !== undefined ? movie.parent_movie_id : null,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
