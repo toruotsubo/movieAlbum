@@ -172,7 +172,7 @@ function MovieDetailContent() {
   }
 
   return (
-    <div className="space-y-6 max-w-4xl min-[1600px]:max-w-none mx-auto">
+    <div className="space-y-6 w-full">
       {/* Back Button & Title Header */}
       <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div className="min-w-0 flex-1">
@@ -212,8 +212,8 @@ function MovieDetailContent() {
         >
           {/* Controls Overlay (Aspect 16:9, matching the thumbnail hero card) */}
           {totalCount > 1 && (
-            <div className="absolute top-0 left-0 right-0 pointer-events-none z-20 grid grid-cols-1 min-[1600px]:grid-cols-2 gap-6 min-[1600px]:gap-8">
-              <div className="grid grid-cols-1 sm:grid-cols-[180px_minmax(0,1fr)] gap-4">
+            <div className="absolute top-0 left-0 right-0 pointer-events-none z-20 grid grid-cols-1 xl:grid-cols-[minmax(0,916px)_minmax(280px,1fr)] gap-6 min-[1600px]:gap-8">
+              <div className="grid grid-cols-1 sm:grid-cols-[minmax(180px,1fr)_minmax(0,720px)] gap-4">
                 <div className="hidden sm:block" />
                 <div className="relative aspect-video w-full pointer-events-none">
                   {/* Previous Slide Button */}
@@ -283,6 +283,7 @@ function MovieDetailContent() {
                   </div>
                 </div>
               </div>
+              <div className="hidden xl:block" />
             </div>
           )}
 
@@ -302,12 +303,12 @@ function MovieDetailContent() {
               <SlideItem
                 key={item.id}
                 isCurrent={isCurrent}
-                className="w-full shrink-0 grid grid-cols-1 min-[1600px]:grid-cols-2 gap-6 min-[1600px]:gap-8 items-start"
+                className="w-full shrink-0 grid grid-cols-1 xl:grid-cols-[minmax(0,916px)_minmax(280px,1fr)] gap-6 min-[1600px]:gap-8 items-start"
               >
                   {/* Column 1: Technical Specs & Media Grid (2 cols x 2 rows), File Path */}
                   <div className="space-y-6">
                     {/* 2-Column x 2-Row Section: Left = Vertical Technical Specs, Right = Thumbnail (Top) + Timeline (Bottom) */}
-                    <div className="grid grid-cols-1 sm:grid-cols-[180px_minmax(0,1fr)] gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-[minmax(180px,1fr)_minmax(0,720px)] gap-4">
                       {/* Left Column (Top & Bottom): Technical Properties stacked vertically */}
                       <div className="order-2 sm:order-1 grid grid-cols-2 sm:flex sm:flex-col gap-3 sm:gap-5 p-4 rounded-xl bg-slate-100/90 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800/80 shadow-inner select-none">
                         <div className="flex items-center gap-2.5">
@@ -438,7 +439,7 @@ function MovieDetailContent() {
                     </div>
 
                     {/* Metadata Details Grid */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 min-[1440px]:grid-cols-2 gap-6 pt-1">
                       {(() => {
                         const order = settings?.field_order || DEFAULT_FIELD_ORDER;
                         let releaseDateRendered = false;
@@ -507,7 +508,7 @@ function MovieDetailContent() {
                       })()}
 
                       {/* Comment */}
-                      <div className="sm:col-span-2 space-y-1">
+                      <div className="sm:col-span-2 xl:col-span-1 min-[1440px]:col-span-2 space-y-1">
                         <span className="text-xs text-slate-500 font-medium flex items-center gap-1.5 select-none">
                           <MessageSquare className="w-3.5 h-3.5" /> {t('field_comment')}
                         </span>
@@ -518,7 +519,7 @@ function MovieDetailContent() {
 
                       {/* Tags */}
                       {item.tags && (
-                        <div className="sm:col-span-2 space-y-1.5">
+                        <div className="sm:col-span-2 xl:col-span-1 min-[1440px]:col-span-2 space-y-1.5">
                           <span className="text-xs text-slate-500 font-medium flex items-center gap-1.5 select-none">
                             <Tags className="w-3.5 h-3.5" /> {t('field_tags')}
                           </span>
