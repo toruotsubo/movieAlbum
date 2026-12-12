@@ -1,5 +1,31 @@
 export type ThemeSetting = 'dark' | 'light' | 'auto';
 
+export type GroupingFieldId =
+  | 'title'
+  | 'genre'
+  | 'cast'
+  | 'release'
+  | 'custom_field_1'
+  | 'custom_field_2'
+  | 'custom_field_3';
+
+export const GROUPING_FIELD_IDS: readonly GroupingFieldId[] = [
+  'title',
+  'genre',
+  'cast',
+  'release',
+  'custom_field_1',
+  'custom_field_2',
+  'custom_field_3',
+] as const;
+
+export const DEFAULT_GROUPING_FIELDS: GroupingFieldId[] = [
+  'title',
+  'genre',
+  'cast',
+  'release',
+];
+
 export interface AppSettings {
   id: number;
   is_initialized: boolean;
@@ -14,6 +40,7 @@ export interface AppSettings {
   key_fields: string[]; // JSON array stored in DB
   field_order?: string[]; // Order of metadata fields
   autocomplete_fields?: string[]; // Fields to auto-complete from directory/file names on new registration
+  grouping_fields?: GroupingFieldId[]; // Fields used to match movies when grouping is enabled
   language?: 'auto' | 'ja' | 'en' | 'zh-CN' | 'zh-TW' | null; // Language setting
   theme?: ThemeSetting | null; // Color theme setting
   database_name?: string;
@@ -55,6 +82,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     'custom_field_3',
   ],
   autocomplete_fields: [],
+  grouping_fields: [...DEFAULT_GROUPING_FIELDS],
   language: 'auto',
   theme: 'dark',
   database_name: '設定ファイル_00',
@@ -85,6 +113,7 @@ export interface Movie {
   frame_rate?: number | null;
   file_size?: number | null;
   is_grouped?: boolean;
+  group_id?: string | null;
   parent_movie_id?: number | null;
   created_at?: string;
   updated_at?: string;
@@ -131,6 +160,7 @@ export interface CreateMovieInput {
   frame_rate?: number | null;
   file_size?: number | null;
   is_grouped?: boolean;
+  group_id?: string | null;
   parent_movie_id?: number | null;
 }
 

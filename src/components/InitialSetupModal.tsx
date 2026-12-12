@@ -1,7 +1,17 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { AppSettings, ALL_BASE_FIELDS, DEFAULT_FIELD_ORDER, DatabaseState, ThemeSetting } from '../lib/types';
+import {
+  AppSettings,
+  ALL_BASE_FIELDS,
+  DEFAULT_FIELD_ORDER,
+  DatabaseState,
+  ThemeSetting,
+  GroupingFieldId,
+  GROUPING_FIELD_IDS,
+  DEFAULT_GROUPING_FIELDS,
+} from '../lib/types';
+import { normalizeGroupingFields } from '../lib/utils';
 import { Check, Radio, Circle, RotateCcw, GripVertical, Lock, Plus, Trash2, Globe, Palette, ChevronDown, ExternalLink, FileText, Copy, CheckCheck, ChevronRight, Settings, Scale, Edit, Save, X, ListVideo, Sparkles } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useApp } from './AppProvider';
@@ -31,6 +41,7 @@ interface InitialSetupModalProps {
     key_fields: string[];
     field_order?: string[];
     autocomplete_fields?: string[];
+    grouping_fields?: GroupingFieldId[];
     language?: LanguageSetting;
     theme?: ThemeSetting;
     database_name?: string;
@@ -66,6 +77,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
   const [custom3DisplayInList, setCustom3DisplayInList] = useState(true);
   const [selectedKeyFields, setSelectedKeyFields] = useState<string[]>(['genre']);
   const [autocompleteFields, setAutocompleteFields] = useState<string[]>([]);
+  const [selectedGroupingFields, setSelectedGroupingFields] = useState<GroupingFieldId[]>([...DEFAULT_GROUPING_FIELDS]);
   const [selectedLanguage, setSelectedLanguage] = useState<LanguageSetting>('auto');
   const [selectedTheme, setSelectedTheme] = useState<ThemeSetting>('dark');
   const [activeTab, setActiveTab] = useState<'settings' | 'licenses'>('settings');
@@ -213,6 +225,14 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
           : []
       );
 
+      setSelectedGroupingFields(
+        normalizeGroupingFields(
+          currentSettings.grouping_fields,
+          currentSettings.key_fields,
+          currentSettings
+        )
+      );
+
       // Initialize field_order without 'title' and 'rating'
       const defaultNonFixed = DEFAULT_FIELD_ORDER.filter((id) => id !== 'title' && id !== 'rating');
       if (currentSettings.field_order && currentSettings.field_order.length > 0) {
@@ -241,6 +261,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
     if (id === 'cast') return castLabel.trim() || t('field_cast');
     if (id === 'release_year') return t('field_release_year');
     if (id === 'release_date') return t('field_release_date');
+    if (id === 'release') return t('field_release_full');
     if (id === 'rating') return t('field_rating');
     if (id === 'custom_field_1') return custom1.trim() || t('field_custom_1_default');
     if (id === 'custom_field_2') return custom2.trim() || t('field_custom_2_default');
@@ -261,6 +282,11 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
         const filtered = prev.filter((id) => !disabledIds.includes(id));
         if (filtered.length === prev.length) return prev;
         return filtered.length > 0 ? filtered : ['genre'];
+      });
+      setSelectedGroupingFields((prev) => {
+        const filtered = prev.filter((id) => !disabledIds.includes(id));
+        if (filtered.length === prev.length) return prev;
+        return filtered.length > 0 ? filtered : ['title'];
       });
     }
   }, [isOpen, custom1, custom2, custom3]);
@@ -362,9 +388,22 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
     );
   };
 
+  const handleToggleGroupingField = (fieldId: GroupingFieldId) => {
+    if (isFieldDisabled(fieldId)) return;
+    setSelectedGroupingFields((prev) => {
+      if (prev.includes(fieldId)) {
+        if (prev.length <= 1) return prev;
+        return prev.filter((id) => id !== fieldId);
+      }
+      const next = new Set<GroupingFieldId>([...prev, fieldId]);
+      return GROUPING_FIELD_IDS.filter((id) => next.has(id));
+    });
+  };
+
   const handleSave = () => {
     const fullFieldOrder = ['title', 'rating', ...reorderableFieldIds];
     const validKeyFields = selectedKeyFields.filter((id) => !isFieldDisabled(id));
+    const validGroupingFields = selectedGroupingFields.filter((id) => !isFieldDisabled(id));
     const effectiveGenreLabel =
       editingLabelField === 'genre'
         ? (() => {
@@ -393,6 +432,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
       key_fields: validKeyFields.length > 0 ? validKeyFields : ['genre'],
       field_order: fullFieldOrder,
       autocomplete_fields: autocompleteFields.filter((id) => id !== 'title' && id !== 'rating' && !isFieldDisabled(id)),
+      grouping_fields: validGroupingFields.length > 0 ? validGroupingFields : ['title'],
       language: selectedLanguage,
       theme: selectedTheme,
     });
@@ -419,6 +459,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
     setCustom3DisplayInList(true);
     setSelectedKeyFields(['genre']);
     setAutocompleteFields([]);
+    setSelectedGroupingFields([...DEFAULT_GROUPING_FIELDS]);
     setSelectedLanguage('auto');
     setSelectedTheme('dark');
     setReorderableFieldIds(DEFAULT_FIELD_ORDER.filter((id) => id !== 'title' && id !== 'rating'));
@@ -847,6 +888,58 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
                 );
               })}
             </div>
+          </div>
+        </div>
+
+        {/* Section 2.5: Grouping Conditions */}
+        <div className="space-y-3">
+          <h3 className="text-sm font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+            {t('settings_grouping_section')}
+          </h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {t('settings_grouping_desc')}
+          </p>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+            {GROUPING_FIELD_IDS.map((fieldId) => {
+              const isDisabled = isFieldDisabled(fieldId);
+              const isSelected = !isDisabled && selectedGroupingFields.includes(fieldId);
+              const isLastSelected = isSelected && selectedGroupingFields.length === 1;
+
+              return (
+                <button
+                  key={fieldId}
+                  type="button"
+                  disabled={isDisabled}
+                  onClick={() => handleToggleGroupingField(fieldId)}
+                  aria-pressed={isSelected}
+                  className={clsx(
+                    'flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-sm font-medium transition-all select-none text-left',
+                    isDisabled
+                      ? 'bg-slate-100/50 border-slate-200/60 text-slate-400 dark:bg-slate-900/30 dark:border-slate-800/40 dark:text-slate-500 opacity-50 cursor-not-allowed'
+                      : isSelected
+                      ? clsx(
+                          'bg-blue-50 border-blue-500 text-blue-950 dark:bg-blue-600/20 dark:border-blue-500 dark:text-white shadow-sm ring-1 ring-blue-500',
+                          isLastSelected ? 'cursor-default' : 'cursor-pointer'
+                        )
+                      : 'bg-slate-100/70 border-slate-200 text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:bg-slate-900/50 dark:border-slate-800 dark:text-slate-400 dark:hover:border-slate-700 dark:hover:text-slate-200 cursor-pointer'
+                  )}
+                >
+                  <span
+                    className={clsx(
+                      'w-4 h-4 rounded flex items-center justify-center shrink-0 border transition-colors',
+                      isSelected
+                        ? 'bg-blue-600 border-blue-600 text-white'
+                        : isDisabled
+                        ? 'border-slate-300 dark:border-slate-700/50'
+                        : 'border-slate-400 dark:border-slate-600'
+                    )}
+                  >
+                    {isSelected && <Check className="w-3 h-3" strokeWidth={3} />}
+                  </span>
+                  <span className="truncate">{getFieldLabel(fieldId)}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 

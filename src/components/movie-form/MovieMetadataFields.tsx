@@ -4,7 +4,15 @@ import React from 'react';
 import { AppSettings, DEFAULT_FIELD_ORDER } from '../../lib/types';
 import { RatingStars } from '../RatingStars';
 import { useApp } from '../AppProvider';
-import { getKeyFieldLabel, getGenreLabel, getCastLabel, getCastKanaLabel, split8DigitYear, findKanaForCast } from '../../lib/utils';
+import {
+  getGenreLabel,
+  getCastLabel,
+  getCastKanaLabel,
+  split8DigitYear,
+  findKanaForCast,
+  normalizeGroupingFields,
+  getGroupingFieldLabel,
+} from '../../lib/utils';
 import { TagInput } from '../TagInput';
 
 export interface MovieFormData {
@@ -38,7 +46,7 @@ export const MovieMetadataFields: React.FC<MovieMetadataFieldsProps> = ({
   onFieldChange,
   onToggleGrouping,
 }) => {
-  const { t, movies } = useApp();
+  const { t, lang, movies } = useApp();
 
   const existingMovieTags = React.useMemo(() => {
     return Array.from(
@@ -88,16 +96,16 @@ export const MovieMetadataFields: React.FC<MovieMetadataFieldsProps> = ({
   };
 
   const getGroupingDesc = () => {
-    const keyFields = settings?.key_fields || ['genre'];
-    const baseGroupFields = new Set(['title', 'genre', 'release_year', 'release_date']);
-    const extraKeyFields = keyFields.filter((kf) => !baseGroupFields.has(kf));
-    const genreLabel = getGenreLabel(settings, t);
-
-    if (extraKeyFields.length === 0) {
-      return t('form_grouping_desc_base', { genre: genreLabel });
-    }
-    const keyFieldsLabel = extraKeyFields.map((kf) => getKeyFieldLabel(kf, settings, t)).join(' / ');
-    return t('form_grouping_desc', { genre: genreLabel, keyFields: keyFieldsLabel });
+    const groupingFields = normalizeGroupingFields(
+      settings?.grouping_fields,
+      settings?.key_fields,
+      settings
+    );
+    const separator = lang === 'en' ? ', ' : lang === 'ja' ? '・' : '、';
+    const fieldsLabel = groupingFields
+      .map((fieldId) => getGroupingFieldLabel(fieldId, settings, t))
+      .join(separator);
+    return t('form_grouping_desc_fields', { fields: fieldsLabel });
   };
 
   const order = settings?.field_order || DEFAULT_FIELD_ORDER;

@@ -44,9 +44,25 @@ var import_child_process2 = require("child_process");
 // electron/db/index.ts
 var import_path2 = __toESM(require("path"));
 var import_fs2 = __toESM(require("fs"));
+var import_crypto = __toESM(require("crypto"));
 var import_electron = require("electron");
 
 // src/lib/types.ts
+var GROUPING_FIELD_IDS = [
+  "title",
+  "genre",
+  "cast",
+  "release",
+  "custom_field_1",
+  "custom_field_2",
+  "custom_field_3"
+];
+var DEFAULT_GROUPING_FIELDS = [
+  "title",
+  "genre",
+  "cast",
+  "release"
+];
 var DEFAULT_APP_SETTINGS = {
   id: 1,
   is_initialized: false,
@@ -71,6 +87,7 @@ var DEFAULT_APP_SETTINGS = {
     "custom_field_3"
   ],
   autocomplete_fields: [],
+  grouping_fields: [...DEFAULT_GROUPING_FIELDS],
   language: "auto",
   theme: "dark",
   database_name: "\u8A2D\u5B9A\u30D5\u30A1\u30A4\u30EB_00"
@@ -114,6 +131,92 @@ function getKanaForCast(cast, castKana, targetCastVal) {
     }
   }
   return null;
+}
+var ALLOWED_GROUPING_FIELD_SET = new Set(GROUPING_FIELD_IDS);
+function isCustomFieldActive(fieldId, settings) {
+  if (!settings) return true;
+  if (fieldId === "custom_field_1") return Boolean(settings.custom_field_1_name?.trim());
+  if (fieldId === "custom_field_2") return Boolean(settings.custom_field_2_name?.trim());
+  if (fieldId === "custom_field_3") return Boolean(settings.custom_field_3_name?.trim());
+  return true;
+}
+function normalizeGroupingFields(groupingFields, keyFields, settings) {
+  const selected = /* @__PURE__ */ new Set();
+  if (Array.isArray(groupingFields) && groupingFields.length > 0) {
+    for (const raw of groupingFields) {
+      if (raw === "release_year" || raw === "release_date") {
+        selected.add("release");
+      } else if (ALLOWED_GROUPING_FIELD_SET.has(raw) && isCustomFieldActive(raw, settings)) {
+        selected.add(raw);
+      }
+    }
+  } else {
+    selected.add("title");
+    selected.add("genre");
+    selected.add("release");
+    if (Array.isArray(keyFields)) {
+      for (const kf of keyFields) {
+        if (kf === "rating") continue;
+        if (kf === "release_year" || kf === "release_date") {
+          selected.add("release");
+        } else if (ALLOWED_GROUPING_FIELD_SET.has(kf) && isCustomFieldActive(kf, settings)) {
+          selected.add(kf);
+        }
+      }
+    }
+  }
+  const ordered = GROUPING_FIELD_IDS.filter((id) => selected.has(id));
+  return ordered.length > 0 ? ordered : ["title"];
+}
+var MULTI_VALUE_GROUPING_FIELDS = /* @__PURE__ */ new Set([
+  "genre",
+  "cast",
+  "custom_field_1",
+  "custom_field_2",
+  "custom_field_3"
+]);
+function normalizeMultiValueGroupingField(val) {
+  if (val === null || val === void 0) return null;
+  const parts = Array.from(
+    new Set(
+      String(val).split(/[,、，]/).map((s) => s.trim()).filter(Boolean)
+    )
+  ).sort();
+  return parts.length > 0 ? parts : null;
+}
+function isMatchingGroupingFields(movieA, movieB, groupingFields) {
+  if (!groupingFields || groupingFields.length === 0) return false;
+  for (const field of groupingFields) {
+    if (field === "release") {
+      if ((movieA.release_year || null) !== (movieB.release_year || null)) return false;
+      if ((movieA.release_date || null) !== (movieB.release_date || null)) return false;
+    } else if (MULTI_VALUE_GROUPING_FIELDS.has(field)) {
+      const valsA = normalizeMultiValueGroupingField(movieA[field]);
+      const valsB = normalizeMultiValueGroupingField(movieB[field]);
+      if (valsA === null && valsB === null) continue;
+      if (valsA === null || valsB === null || valsA.length !== valsB.length) return false;
+      for (let i = 0; i < valsA.length; i++) {
+        if (valsA[i] !== valsB[i]) return false;
+      }
+    } else {
+      const rawA = movieA[field];
+      const rawB = movieB[field];
+      const valA = typeof rawA === "string" ? rawA.trim() || null : rawA || null;
+      const valB = typeof rawB === "string" ? rawB.trim() || null : rawB || null;
+      if (valA !== valB) return false;
+    }
+  }
+  return true;
+}
+function isMatchingGroupMovie(movieA, movieB, keyFields) {
+  if ((movieA.title || null) !== (movieB.title || null)) return false;
+  if ((movieA.genre || null) !== (movieB.genre || null)) return false;
+  if ((movieA.release_year || null) !== (movieB.release_year || null)) return false;
+  if ((movieA.release_date || null) !== (movieB.release_date || null)) return false;
+  for (const kf of keyFields) {
+    if ((movieA[kf] || null) !== (movieB[kf] || null)) return false;
+  }
+  return true;
 }
 var RECENTLY_ADDED_WINDOW_MS = 24 * 60 * 60 * 1e3;
 
@@ -169,6 +272,15 @@ var ALLOWED_AUTOCOMPLETE_FIELDS = /* @__PURE__ */ new Set([
   "cast",
   "release_year",
   "release_date",
+  "custom_field_1",
+  "custom_field_2",
+  "custom_field_3"
+]);
+var ALLOWED_GROUPING_FIELDS = /* @__PURE__ */ new Set([
+  "title",
+  "genre",
+  "cast",
+  "release",
   "custom_field_1",
   "custom_field_2",
   "custom_field_3"
@@ -390,6 +502,14 @@ function sanitizeSettingsInput(input) {
       )
     );
   }
+  if (Array.isArray(raw.grouping_fields)) {
+    const filtered = raw.grouping_fields.filter(
+      (f) => typeof f === "string" && ALLOWED_GROUPING_FIELDS.has(f)
+    );
+    if (filtered.length > 0) {
+      clean.grouping_fields = Array.from(new Set(filtered));
+    }
+  }
   if (raw.language === null) {
     clean.language = null;
   } else if (typeof raw.language === "string" && ALLOWED_LANGUAGES.has(raw.language)) {
@@ -499,6 +619,9 @@ function applyOptionalMovieFields(raw, target, thumbDir) {
   }
   if (typeof raw.is_grouped === "boolean") {
     target.is_grouped = raw.is_grouped;
+  }
+  if (raw.group_id !== void 0) {
+    target.group_id = sanitizeNullableString(raw.group_id, 128);
   }
   if (raw.parent_movie_id !== void 0) {
     const pid = sanitizeNullableNumber(raw.parent_movie_id, 1, Number.MAX_SAFE_INTEGER);
@@ -693,6 +816,7 @@ function loadDatabaseFile(filePath, defaultName) {
   }
   loadedDb.keyRatings = createSafeRecord(loadedDb.keyRatings);
   loadedDb.keyTags = createSafeRecord(loadedDb.keyTags);
+  migrateDatabaseGrouping(loadedDb);
   return loadedDb;
 }
 function initDatabase() {
@@ -890,50 +1014,167 @@ function deleteDatabase(id) {
     settings: jsonDb.settings
   };
 }
-function isMatchingGroupAttributes(movieA, movieB, keyFields) {
-  if ((movieA.title || null) !== (movieB.title || null)) return false;
-  if ((movieA.genre || null) !== (movieB.genre || null)) return false;
-  if ((movieA.release_year || null) !== (movieB.release_year || null)) return false;
-  if ((movieA.release_date || null) !== (movieB.release_date || null)) return false;
-  for (const kf of keyFields) {
-    if ((movieA[kf] || null) !== (movieB[kf] || null)) return false;
-  }
-  return true;
+function generateGroupId() {
+  return `grp_${import_crypto.default.randomUUID()}`;
 }
-function syncGroupingForMovie(movie, oldMovie) {
-  if (!jsonDb) return;
-  const keyFields = jsonDb.settings.key_fields || ["genre"];
-  if (movie.is_grouped) {
-    for (const m of jsonDb.movies) {
-      if (m.id === movie.id) continue;
-      if (isMatchingGroupAttributes(movie, m, keyFields)) {
-        m.is_grouped = true;
-        m.parent_movie_id = movie.id;
-        m.updated_at = (/* @__PURE__ */ new Date()).toISOString();
-      }
-    }
-    movie.parent_movie_id = null;
-  } else {
-    const wasGrouped = Boolean(
-      oldMovie?.is_grouped || oldMovie?.parent_movie_id || movie.parent_movie_id || oldMovie && jsonDb.movies.some((m) => m.parent_movie_id === oldMovie.id) || jsonDb.movies.some((m) => m.parent_movie_id === movie.id)
+function migrateDatabaseGrouping(db) {
+  if (!Array.isArray(db.settings.grouping_fields) || db.settings.grouping_fields.length === 0) {
+    db.settings.grouping_fields = normalizeGroupingFields(
+      null,
+      db.settings.key_fields,
+      db.settings
     );
-    if (wasGrouped) {
-      const targetOld = oldMovie || movie;
-      for (const m of jsonDb.movies) {
-        if (m.id === movie.id) continue;
-        const isChildOfThis = m.parent_movie_id === targetOld.id || m.parent_movie_id === movie.id;
-        const isParentOrSibling = Boolean(
-          targetOld.parent_movie_id && (m.id === targetOld.parent_movie_id || m.parent_movie_id === targetOld.parent_movie_id)
-        );
-        const isMatchingAndGrouped = (m.is_grouped || m.parent_movie_id !== null) && isMatchingGroupAttributes(targetOld, m, keyFields);
-        if (isChildOfThis || isParentOrSibling || isMatchingAndGrouped) {
+  } else {
+    db.settings.grouping_fields = normalizeGroupingFields(
+      db.settings.grouping_fields,
+      db.settings.key_fields,
+      db.settings
+    );
+  }
+  const movies = db.movies || [];
+  const hasLegacyGrouped = movies.some(
+    (m) => !m.group_id && (m.is_grouped || m.parent_movie_id !== null && m.parent_movie_id !== void 0)
+  );
+  if (hasLegacyGrouped) {
+    const legacyKeyFields = db.settings.key_fields || ["genre"];
+    const visited = /* @__PURE__ */ new Set();
+    const isLegacyLinked = (a, b) => {
+      if (a.group_id && b.group_id) {
+        return a.group_id === b.group_id;
+      }
+      if (a.parent_movie_id === b.id || b.parent_movie_id === a.id || a.parent_movie_id != null && a.parent_movie_id === b.parent_movie_id) {
+        return true;
+      }
+      if (!a.group_id && !b.group_id && a.is_grouped && b.is_grouped) {
+        return isMatchingGroupMovie(a, b, legacyKeyFields);
+      }
+      return false;
+    };
+    for (const startMovie of movies) {
+      if (visited.has(startMovie.id)) continue;
+      const component = [];
+      const queue = [startMovie];
+      visited.add(startMovie.id);
+      while (queue.length > 0) {
+        const curr = queue.shift();
+        component.push(curr);
+        for (const candidate of movies) {
+          if (visited.has(candidate.id)) continue;
+          if (isLegacyLinked(curr, candidate)) {
+            visited.add(candidate.id);
+            queue.push(candidate);
+          }
+        }
+      }
+      const existingGroupId = component.find((m) => m.group_id)?.group_id || null;
+      const shouldBeGrouped = component.length > 1 || Boolean(existingGroupId) || component.some((m) => Boolean(m.is_grouped));
+      if (shouldBeGrouped) {
+        const gid = existingGroupId || generateGroupId();
+        for (const m of component) {
+          m.group_id = gid;
+          m.is_grouped = true;
+          m.parent_movie_id = null;
+        }
+      } else {
+        for (const m of component) {
+          m.group_id = null;
           m.is_grouped = false;
           m.parent_movie_id = null;
-          m.updated_at = (/* @__PURE__ */ new Date()).toISOString();
         }
       }
     }
+  }
+  for (const m of movies) {
+    if (m.group_id === void 0) {
+      m.group_id = null;
+    }
+  }
+}
+function syncGroupingForMovie(movie, oldMovie) {
+  if (!jsonDb) return;
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const groupingFields = normalizeGroupingFields(
+    jsonDb.settings.grouping_fields,
+    jsonDb.settings.key_fields,
+    jsonDb.settings
+  );
+  if (movie.is_grouped) {
+    const oldGroupId = oldMovie?.group_id || null;
+    const oldGroupHasOthers = Boolean(
+      oldGroupId && jsonDb.movies.some((m) => m.id !== movie.id && m.group_id === oldGroupId)
+    );
+    const wasInExistingGroup = Boolean(oldMovie?.is_grouped && oldGroupId && oldGroupHasOthers);
+    const groupingAttrsUnchanged = Boolean(
+      oldMovie && isMatchingGroupingFields(movie, oldMovie, groupingFields)
+    );
+    if (wasInExistingGroup && groupingAttrsUnchanged) {
+      movie.group_id = oldGroupId;
+      movie.is_grouped = true;
+      movie.parent_movie_id = null;
+      return;
+    }
+    const matched = jsonDb.movies.filter(
+      (m) => m.id !== movie.id && isMatchingGroupingFields(movie, m, groupingFields)
+    );
+    if (matched.length === 0) {
+      movie.group_id = oldGroupId && !oldGroupHasOthers ? oldGroupId : generateGroupId();
+      movie.is_grouped = true;
+      movie.parent_movie_id = null;
+      return;
+    }
+    const matchedGroupIds = /* @__PURE__ */ new Set();
+    for (const m of matched) {
+      if (m.group_id) {
+        matchedGroupIds.add(m.group_id);
+      }
+    }
+    let targetGroupId;
+    if (matchedGroupIds.size > 0) {
+      targetGroupId = matchedGroupIds.values().next().value;
+      if (matchedGroupIds.size > 1) {
+        for (const m of jsonDb.movies) {
+          if (m.id === movie.id) continue;
+          if (m.group_id && matchedGroupIds.has(m.group_id) && m.group_id !== targetGroupId) {
+            m.group_id = targetGroupId;
+            m.is_grouped = true;
+            m.parent_movie_id = null;
+            m.updated_at = now;
+          }
+        }
+      }
+    } else {
+      targetGroupId = oldGroupId && !oldGroupHasOthers ? oldGroupId : generateGroupId();
+    }
+    for (const m of matched) {
+      if (m.group_id !== targetGroupId || !m.is_grouped || m.parent_movie_id !== null) {
+        m.group_id = targetGroupId;
+        m.is_grouped = true;
+        m.parent_movie_id = null;
+        m.updated_at = now;
+      }
+    }
+    movie.group_id = targetGroupId;
+    movie.is_grouped = true;
+    movie.parent_movie_id = null;
+  } else {
+    const targetGroupId = oldMovie?.group_id || movie.group_id || null;
+    const targetOld = oldMovie || movie;
+    for (const m of jsonDb.movies) {
+      if (m.id === movie.id) continue;
+      const isSamePersistedGroup = Boolean(targetGroupId && m.group_id === targetGroupId);
+      const isLegacyChild = m.parent_movie_id === targetOld.id || m.parent_movie_id === movie.id;
+      const isLegacyParentOrSibling = Boolean(
+        targetOld.parent_movie_id && (m.id === targetOld.parent_movie_id || m.parent_movie_id === targetOld.parent_movie_id)
+      );
+      if (isSamePersistedGroup || isLegacyChild || isLegacyParentOrSibling) {
+        m.is_grouped = false;
+        m.group_id = null;
+        m.parent_movie_id = null;
+        m.updated_at = now;
+      }
+    }
     movie.is_grouped = false;
+    movie.group_id = null;
     movie.parent_movie_id = null;
   }
 }
@@ -969,8 +1210,7 @@ function saveAppSettings(rawInput) {
   }
   const oldKeyFields = jsonDb.settings.key_fields || ["genre"];
   const newKeyFields = input.key_fields || oldKeyFields;
-  const keyFieldsChanged = JSON.stringify(oldKeyFields) !== JSON.stringify(newKeyFields);
-  jsonDb.settings = {
+  const nextSettingsCandidate = {
     ...jsonDb.settings,
     ...input,
     id: jsonDb.settings.id,
@@ -987,13 +1227,12 @@ function saveAppSettings(rawInput) {
     language: input.language !== void 0 ? input.language : jsonDb.settings.language || "auto",
     theme: input.theme !== void 0 ? input.theme : jsonDb.settings.theme || "dark"
   };
-  if (keyFieldsChanged) {
-    for (const m of jsonDb.movies) {
-      if (m.is_grouped) {
-        syncGroupingForMovie(m);
-      }
-    }
-  }
+  nextSettingsCandidate.grouping_fields = normalizeGroupingFields(
+    input.grouping_fields !== void 0 ? input.grouping_fields : jsonDb.settings.grouping_fields,
+    newKeyFields,
+    nextSettingsCandidate
+  );
+  jsonDb.settings = nextSettingsCandidate;
   saveDatabase();
   return jsonDb.settings;
 }
@@ -1050,6 +1289,7 @@ function addMovie(rawMovie) {
     frame_rate: movie.frame_rate !== void 0 ? movie.frame_rate : null,
     file_size: movie.file_size !== void 0 ? movie.file_size : null,
     is_grouped: movie.is_grouped !== void 0 ? movie.is_grouped : false,
+    group_id: movie.group_id !== void 0 ? movie.group_id : null,
     parent_movie_id: movie.parent_movie_id !== void 0 ? movie.parent_movie_id : null,
     created_at: (/* @__PURE__ */ new Date()).toISOString(),
     updated_at: (/* @__PURE__ */ new Date()).toISOString()

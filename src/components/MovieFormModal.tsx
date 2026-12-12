@@ -50,6 +50,7 @@ const MovieFormModalContent: React.FC<MovieFormModalContentProps> = ({
 
     const isInitiallyGrouped = Boolean(
       movie.is_grouped ||
+      movie.group_id ||
       movie.parent_movie_id ||
       (movie.id && movies.some((m) => m.parent_movie_id === movie.id))
     );
