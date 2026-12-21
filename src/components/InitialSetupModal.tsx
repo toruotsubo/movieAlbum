@@ -46,6 +46,7 @@ interface InitialSetupModalProps {
     theme?: ThemeSetting;
     database_name?: string;
   }) => void;
+  onCancelInitialSetup?: () => Promise<void> | void;
   onResetData?: () => Promise<void>;
   onClose?: () => void;
 }
@@ -59,6 +60,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
   onDuplicateDatabase,
   onDeleteDatabase,
   onSave,
+  onCancelInitialSetup,
   onResetData,
   onClose,
 }) => {
@@ -80,7 +82,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
   const [selectedGroupingFields, setSelectedGroupingFields] = useState<GroupingFieldId[]>([...DEFAULT_GROUPING_FIELDS]);
   const [selectedLanguage, setSelectedLanguage] = useState<LanguageSetting>('auto');
   const [selectedTheme, setSelectedTheme] = useState<ThemeSetting>('dark');
-  const [activeTab, setActiveTab] = useState<'settings' | 'licenses'>('settings');
+  const [activeTab, setActiveTab] = useState<'initial' | 'settings' | 'licenses'>('settings');
 
   // 'title' と 'rating' 以外の項目の並び順ID配列
   const [reorderableFieldIds, setReorderableFieldIds] = useState<string[]>([
@@ -99,6 +101,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
   const [canDragIndex, setCanDragIndex] = useState<number | null>(null);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [showDeleteDbConfirm, setShowDeleteDbConfirm] = useState(false);
+  const [showCancelInitialNotice, setShowCancelInitialNotice] = useState(false);
 
   // License state
   const [showLicenseText, setShowLicenseText] = useState(false);
@@ -190,6 +193,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
     if (!isOpen) {
       setActiveTab('settings');
       setEditingLabelField(null);
+      setShowCancelInitialNotice(false);
       isLoadedRef.current = false;
       loadedDbIdRef.current = null;
       return;
@@ -199,7 +203,10 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
     if (isOpen && currentSettings && (!isLoadedRef.current || loadedDbIdRef.current !== currentDbId)) {
       isLoadedRef.current = true;
       loadedDbIdRef.current = currentDbId;
-      setDatabaseName(currentSettings.database_name || 'アルバム_00');
+      const multipleDbs = Boolean(databaseState && databaseState.databases && databaseState.databases.length > 1);
+      const isInitialMode = !currentSettings.is_initialized && !multipleDbs;
+      setActiveTab(isInitialMode ? 'initial' : 'settings');
+      setDatabaseName(isInitialMode ? '' : (currentSettings.database_name || 'アルバム_00'));
       setGenreLabel(currentSettings.genre_label || '');
       setCastLabel(currentSettings.cast_label || '');
       setEditingLabelField(null);
@@ -333,8 +340,26 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
   };
 
   const hasMultipleDbs = Boolean(databaseState && databaseState.databases && databaseState.databases.length > 1);
+  const isInitialSetupMode = Boolean(currentSettings && !currentSettings.is_initialized && !hasMultipleDbs);
   const currentDbItem = databaseState?.databases.find((d) => d.id === databaseState?.activeId);
   const currentDbDisplayName = currentDbItem?.name || databaseName;
+
+  const commitInlineLabelEdit = () => {
+    if (editingLabelField === 'genre') {
+      const trimmed = editingLabelValue.trim();
+      setGenreLabel(trimmed === t('field_genre') ? '' : trimmed);
+      setEditingLabelField(null);
+    } else if (editingLabelField === 'cast') {
+      const trimmed = editingLabelValue.trim();
+      setCastLabel(trimmed === t('field_cast') ? '' : trimmed);
+      setEditingLabelField(null);
+    }
+  };
+
+  const handleSwitchTab = (tab: 'initial' | 'settings' | 'licenses') => {
+    commitInlineLabelEdit();
+    setActiveTab(tab);
+  };
 
   const handleDbSelectChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
     const newId = e.target.value;
@@ -398,6 +423,42 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
       const next = new Set<GroupingFieldId>([...prev, fieldId]);
       return GROUPING_FIELD_IDS.filter((id) => next.has(id));
     });
+  };
+
+  const handleSaveInitialSetup = () => {
+    const trimmedAlbumName = databaseName.trim();
+    if (!trimmedAlbumName) return;
+
+    const trimmedCast = castLabel.trim();
+    const trimmedGenre = genreLabel.trim();
+
+    const initialKeyFields: string[] = [];
+    if (trimmedCast) initialKeyFields.push('cast');
+    if (trimmedGenre) initialKeyFields.push('genre');
+    if (initialKeyFields.length === 0) initialKeyFields.push('genre');
+
+    const fullFieldOrder = ['title', 'rating', ...reorderableFieldIds];
+    const validGroupingFields = selectedGroupingFields.filter((id) => !isFieldDisabled(id));
+
+    onSave({
+      is_initialized: true,
+      database_name: trimmedAlbumName,
+      genre_label: trimmedGenre === t('field_genre') ? null : (trimmedGenre || null),
+      cast_label: trimmedCast === t('field_cast') ? null : (trimmedCast || null),
+      custom_field_1_name: custom1.trim() || null,
+      custom_field_2_name: custom2.trim() || null,
+      custom_field_3_name: custom3.trim() || null,
+      custom_field_1_display_in_list: custom1DisplayInList,
+      custom_field_2_display_in_list: custom2DisplayInList,
+      custom_field_3_display_in_list: custom3DisplayInList,
+      key_fields: initialKeyFields,
+      field_order: fullFieldOrder,
+      autocomplete_fields: autocompleteFields.filter((id) => id !== 'title' && id !== 'rating' && !isFieldDisabled(id)),
+      grouping_fields: validGroupingFields.length > 0 ? validGroupingFields : ['title'],
+      language: selectedLanguage,
+      theme: selectedTheme,
+    });
+    if (onClose) onClose();
   };
 
   const handleSave = () => {
@@ -471,9 +532,24 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
         {/* Tab Navigation & Version */}
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700/60">
           <div className="flex items-center gap-2 -mb-px">
+            {isInitialSetupMode && (
+              <button
+                type="button"
+                onClick={() => handleSwitchTab('initial')}
+                className={clsx(
+                  'px-4 py-2.5 text-sm font-medium border-b-2 transition-all flex items-center gap-2 cursor-pointer',
+                  activeTab === 'initial'
+                    ? 'border-blue-600 dark:border-blue-500 text-blue-600 dark:text-blue-400 font-semibold'
+                    : 'border-transparent text-slate-500 hover:text-slate-900 hover:border-slate-300 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:border-slate-600'
+                )}
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>{t('settings_tab_initial')}</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setActiveTab('settings')}
+              onClick={() => handleSwitchTab('settings')}
               className={clsx(
                 'px-4 py-2.5 text-sm font-medium border-b-2 transition-all flex items-center gap-2 cursor-pointer',
                 activeTab === 'settings'
@@ -486,7 +562,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('licenses')}
+              onClick={() => handleSwitchTab('licenses')}
               className={clsx(
                 'px-4 py-2.5 text-sm font-medium border-b-2 transition-all flex items-center gap-2 cursor-pointer',
                 activeTab === 'licenses'
@@ -503,7 +579,89 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
           </span>
         </div>
 
-        {activeTab === 'settings' ? (
+        {activeTab === 'initial' ? (
+          <div className="space-y-6">
+            {/* Welcome Banner */}
+            <div className="p-5 rounded-2xl bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-500/30 space-y-1.5">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                {t('initial_setup_welcome_title')}
+              </h2>
+              <p className="text-sm text-slate-600 dark:text-slate-300 whitespace-pre-line leading-relaxed">
+                {t('initial_setup_welcome_desc')}
+              </p>
+            </div>
+
+            {/* Minimal Setup Inputs */}
+            <div className="space-y-5">
+              {/* 1: Album Name (Required) */}
+              <div className="space-y-2">
+                <label htmlFor="initial-album-name" className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+                  <span>{t('initial_setup_album_label')}</span>
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200 dark:bg-rose-500/20 dark:text-rose-300 dark:border-rose-500/30">
+                    {t('initial_setup_required')}
+                  </span>
+                </label>
+                <input
+                  id="initial-album-name"
+                  type="text"
+                  value={databaseName}
+                  onChange={(e) => setDatabaseName(e.target.value)}
+                  placeholder={t('initial_setup_album_placeholder')}
+                  autoFocus
+                  className="w-full bg-white dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700/70 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 select-text"
+                />
+                <div className="text-xs text-slate-500 dark:text-slate-400 space-y-0.5">
+                  <p>{t('initial_setup_album_example')}</p>
+                  <p>{t('initial_setup_album_note')}</p>
+                </div>
+              </div>
+
+              {/* 2: Index Item (Optional) -> Cast label + key field */}
+              <div className="space-y-2">
+                <label htmlFor="initial-index-item" className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+                  <span>{t('initial_setup_index_label')}</span>
+                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
+                    {t('initial_setup_optional')}
+                  </span>
+                </label>
+                <input
+                  id="initial-index-item"
+                  type="text"
+                  value={castLabel}
+                  onChange={(e) => setCastLabel(e.target.value)}
+                  placeholder={t('initial_setup_index_placeholder')}
+                  className="w-full bg-white dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700/70 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 select-text"
+                />
+                <div className="text-xs text-slate-500 dark:text-slate-400 space-y-0.5">
+                  <p>{t('initial_setup_index_example')}</p>
+                  <p>{t('initial_setup_index_note')}</p>
+                </div>
+              </div>
+
+              {/* 3: Category (Optional) -> Genre label + key field */}
+              <div className="space-y-2">
+                <label htmlFor="initial-category-item" className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+                  <span>{t('initial_setup_category_label')}</span>
+                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
+                    {t('initial_setup_optional')}
+                  </span>
+                </label>
+                <input
+                  id="initial-category-item"
+                  type="text"
+                  value={genreLabel}
+                  onChange={(e) => setGenreLabel(e.target.value)}
+                  placeholder={t('initial_setup_category_placeholder')}
+                  className="w-full bg-white dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700/70 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 select-text"
+                />
+                <div className="text-xs text-slate-500 dark:text-slate-400 space-y-0.5">
+                  <p>{t('initial_setup_category_example')}</p>
+                  <p>{t('initial_setup_category_note')}</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : activeTab === 'settings' ? (
           <>
             {/* Database File Section (Always at the top) */}
         <div className="space-y-2">
@@ -1205,18 +1363,42 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
             {activeTab === 'licenses' ? (
               <button
                 type="button"
-                onClick={onClose || (() => setActiveTab('settings'))}
-                className="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 transition-colors"
+                onClick={isInitialSetupMode ? () => handleSwitchTab('initial') : (onClose || (() => handleSwitchTab('settings')))}
+                className="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 {t('close')}
               </button>
+            ) : activeTab === 'initial' ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowCancelInitialNotice(true)}
+                  className="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  {t('cancel')}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveInitialSetup}
+                  disabled={!databaseName.trim()}
+                  className={clsx(
+                    'flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-medium text-sm transition-all',
+                    databaseName.trim()
+                      ? 'hover:from-blue-500 hover:to-indigo-500 shadow-lg shadow-blue-500/25 cursor-pointer'
+                      : 'opacity-40 cursor-not-allowed shadow-none'
+                  )}
+                >
+                  <Check className="w-4 h-4" />
+                  <span>{t('saveSettings')}</span>
+                </button>
+              </>
             ) : (
               <>
-                {onClose && (
+                {(isInitialSetupMode || onClose) && (
                   <button
                     type="button"
-                    onClick={onClose}
-                    className="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 transition-colors"
+                    onClick={isInitialSetupMode ? () => setShowCancelInitialNotice(true) : onClose}
+                    className="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                   >
                     {t('cancel')}
                   </button>
@@ -1224,7 +1406,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
                 <button
                   type="button"
                   onClick={handleSave}
-                  className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-medium text-sm shadow-lg shadow-blue-500/25 transition-all"
+                  className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-medium text-sm shadow-lg shadow-blue-500/25 transition-all cursor-pointer"
                 >
                   <Check className="w-4 h-4" />
                   <span>{t('saveSettings')}</span>
@@ -1255,6 +1437,23 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
         variant="danger"
         onConfirm={executeDeleteDb}
         onClose={() => setShowDeleteDbConfirm(false)}
+      />
+
+      <ConfirmModal
+        isOpen={showCancelInitialNotice}
+        title={t('initial_setup_cancel_title')}
+        description={t('initial_setup_cancel_desc')}
+        confirmText="OK"
+        showCancel={false}
+        variant="info"
+        onConfirm={async () => {
+          if (onCancelInitialSetup) {
+            await onCancelInitialSetup();
+          } else if (onClose) {
+            onClose();
+          }
+        }}
+        onClose={() => setShowCancelInitialNotice(false)}
       />
     </div>
   );
