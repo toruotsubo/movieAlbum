@@ -4,11 +4,9 @@ import React, { useState } from 'react';
 import { Movie, DEFAULT_FIELD_ORDER } from '@/lib/types';
 import { useApp } from '@/components/AppProvider';
 import { RatingStars } from '@/components/RatingStars';
-import { formatMediaUrl, getSplitValues, formatReleaseDate, getSavedSliderIndex, saveSliderIndex, getGenreLabel, getCastLabel } from '@/lib/utils';
+import { getSplitValues, formatReleaseDate, getSavedSliderIndex, saveSliderIndex, getGenreLabel, getCastLabel } from '@/lib/utils';
 import { useRouter } from 'next/navigation';
 import {
-  Play,
-  Film,
   Calendar,
   User,
   Shapes,
@@ -20,6 +18,7 @@ import {
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { SlideItem } from './SlideItem';
+import { HoverPreviewThumbnail } from './HoverPreviewThumbnail';
 
 interface MovieCardSliderProps {
   movies: Movie[]; // グループの全動画（初期表示の代表動画がインデックス0）
@@ -167,7 +166,6 @@ export function MovieCardSlider({
           style={{ transform: `translateX(-${safeIndex * 100}%)` }}
         >
           {movies.map((movie, index) => {
-            const imageSrc = formatMediaUrl(movie.summary_image_path);
             const displayTags = movie.tags ? getSplitValues(movie.tags) : [];
             const isCurrent = index === safeIndex;
 
@@ -177,44 +175,21 @@ export function MovieCardSlider({
                 isCurrent={isCurrent}
                 className="w-full shrink-0 flex flex-col justify-between"
               >
-                {/* Summary Image (720x405 Aspect Ratio) */}
-                <div
-                  role="button"
-                  tabIndex={isCurrent ? 0 : -1}
+                {/* Summary Image (720x405 Aspect Ratio) with Hover Video Preview */}
+                <HoverPreviewThumbnail
+                  filePath={movie.file_path}
+                  summaryImagePath={movie.summary_image_path}
+                  title={movie.title || movie.file_name}
+                  capturedTime={movie.captured_time}
+                  duration={movie.duration}
+                  enabled={settings?.hover_preview_enabled !== false}
+                  isCurrent={isCurrent}
                   onClick={() => openMoviePlayer(movie.file_path)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      openMoviePlayer(movie.file_path);
-                    }
-                  }}
-                  className="relative aspect-video w-full bg-slate-200 dark:bg-slate-950 overflow-hidden group/img cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-inset"
-                  title={t('movies_list_play_tooltip')}
-                  aria-label={t('movies_list_play_tooltip')}
-                >
-                  {imageSrc ? (
-                    <img
-                      src={imageSrc}
-                      alt={movie.title || 'Movie'}
-                      draggable={false}
-                      loading="lazy"
-                      decoding="async"
-                      className="w-full h-full object-cover group-hover/img:scale-105 group-focus-visible/img:scale-105 transition-transform duration-300 pointer-events-none"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 dark:text-slate-600 bg-slate-100 dark:bg-slate-900 select-none">
-                      <Film className="w-10 h-10 mb-1 opacity-40" />
-                      <span className="text-xs">NO IMAGE</span>
-                    </div>
-                  )}
-
-                  {/* Play Button Overlay */}
-                  <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover/img:opacity-100 group-focus-visible/img:opacity-100 transition-opacity flex items-center justify-center">
-                    <div className="p-3 rounded-full bg-blue-600/90 text-white shadow-lg backdrop-blur-sm transform group-hover/img:scale-110 group-focus-visible/img:scale-110 transition-transform">
-                      <Play className="w-6 h-6 fill-current" />
-                    </div>
-                  </div>
-                </div>
+                  tooltip={t('movies_list_play_tooltip')}
+                  noImageText="NO IMAGE"
+                  noImageIconClassName="w-10 h-10 mb-1 opacity-40"
+                  noImageTextClassName="text-xs"
+                />
 
                 {/* Metadata & Rating */}
                 <div className="p-5 flex-1 flex flex-col justify-between space-y-4">

@@ -9,9 +9,7 @@ import { ensureLegacyMovieMetadata } from '@/lib/legacyMetadataFetcher';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { DEFAULT_FIELD_ORDER } from '@/lib/types';
 import {
-  Play,
   Edit,
-  Film,
   Calendar,
   User,
   Shapes,
@@ -27,6 +25,7 @@ import {
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { SlideItem } from '@/components/SlideItem';
+import { HoverPreviewThumbnail } from '@/components/HoverPreviewThumbnail';
 
 function MovieDetailContent() {
   const searchParams = useSearchParams();
@@ -293,7 +292,6 @@ function MovieDetailContent() {
             style={{ transform: `translateX(-${safeIndex * 100}%)` }}
           >
             {groupMovies.map((item, index) => {
-              const itemImageSrc = formatMediaUrl(item.summary_image_path);
               const timelineImageSrc = formatMediaUrl(item.timeline_image_path);
               const isGeneratingTimeline = generatingTimelineIds.includes(item.id);
               const hasTimeline = Boolean(timelineImageSrc || isGeneratingTimeline);
@@ -354,44 +352,22 @@ function MovieDetailContent() {
 
                       {/* Right Column: Top = Thumbnail Image, Bottom = Timeline Thumbnail Image (Same Width) */}
                       <div className="order-1 sm:order-2 flex flex-col gap-4 min-w-0">
-                        {/* Summary Image Hero Card (720px × 405px Aspect Ratio) */}
-                        <div
-                          role="button"
-                          tabIndex={isCurrent ? 0 : -1}
+                        {/* Summary Image Hero Card (720px × 405px Aspect Ratio) with Hover Video Preview */}
+                        <HoverPreviewThumbnail
+                          filePath={item.file_path}
+                          summaryImagePath={item.summary_image_path}
+                          title={item.title || item.file_name}
+                          capturedTime={item.captured_time}
+                          duration={item.duration}
+                          enabled={settings?.hover_preview_enabled !== false}
+                          isCurrent={isCurrent}
                           onClick={() => openMoviePlayer(item.file_path)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              openMoviePlayer(item.file_path);
-                            }
-                          }}
-                          className="relative aspect-video w-full rounded-2xl overflow-hidden bg-slate-200 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer group shadow-xl dark:shadow-2xl select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-inset"
-                          title={t('movies_list_play_tooltip')}
-                          aria-label={t('movies_list_play_tooltip')}
-                        >
-                          {itemImageSrc ? (
-                            <img
-                              src={itemImageSrc}
-                              alt={item.title || 'Summary'}
-                              draggable={false}
-                              loading="lazy"
-                              decoding="async"
-                              className="w-full h-full object-cover group-hover:scale-105 group-focus-visible:scale-105 transition-transform duration-300 pointer-events-none"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 dark:text-slate-600 bg-slate-100 dark:bg-slate-900 select-none">
-                              <Film className="w-12 h-12 mb-2 opacity-40" />
-                              <span className="text-sm">{t('detail_no_summary_img')}</span>
-                            </div>
-                          )}
-
-                          {/* Play Overlay */}
-                          <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex items-center justify-center select-none">
-                            <div className="p-3 rounded-full bg-blue-600/90 text-white shadow-lg backdrop-blur-sm transform group-hover:scale-110 group-focus-visible:scale-110 transition-transform">
-                              <Play className="w-6 h-6 fill-current" />
-                            </div>
-                          </div>
-                        </div>
+                          tooltip={t('movies_list_play_tooltip')}
+                          noImageText={t('detail_no_summary_img')}
+                          noImageIconClassName="w-12 h-12 mb-2 opacity-40"
+                          noImageTextClassName="text-sm"
+                          className="rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xl dark:shadow-2xl"
+                        />
 
                         {/* 8-point Timeline Composite Screenshot */}
                         {hasTimeline && (

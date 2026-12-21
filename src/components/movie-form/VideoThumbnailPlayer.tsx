@@ -18,7 +18,7 @@ import { useApp } from '../AppProvider';
 
 export interface VideoThumbnailPlayerHandle {
   captureFrame: () => Promise<string | null>;
-  getCurrentTime: () => number;
+  getCurrentTime: () => number | null;
 }
 
 interface VideoThumbnailPlayerProps {
@@ -158,6 +158,8 @@ export const VideoThumbnailPlayer = forwardRef<VideoThumbnailPlayerHandle, Video
     useEffect(() => {
       if (capturedTime !== null && capturedTime !== undefined && !isNaN(capturedTime)) {
         setCurrentTime(capturedTime);
+      } else {
+        setCurrentTime(0);
       }
     }, [capturedTime]);
 
@@ -427,11 +429,12 @@ export const VideoThumbnailPlayer = forwardRef<VideoThumbnailPlayerHandle, Video
       try {
         drawVideoFrameContain(ctx, video, 720, 405);
         const dataUrl = canvas.toDataURL('image/png');
+        const capturedAt = Math.max(0.001, video.currentTime);
 
         if (window.api?.saveSummaryImage) {
           try {
             const savedPath = await window.api.saveSummaryImage(dataUrl);
-            onSummaryImageChange(savedPath, video.currentTime);
+            onSummaryImageChange(savedPath, capturedAt);
             return savedPath;
           } catch (err) {
             console.error('Failed to save summary image:', err);
@@ -439,7 +442,7 @@ export const VideoThumbnailPlayer = forwardRef<VideoThumbnailPlayerHandle, Video
             return null;
           }
         }
-        onSummaryImageChange(dataUrl, video.currentTime);
+        onSummaryImageChange(dataUrl, capturedAt);
         return dataUrl;
       } catch (err) {
         console.error('Failed to capture frame via canvas, attempting FFmpeg fallback:', err);
@@ -447,7 +450,7 @@ export const VideoThumbnailPlayer = forwardRef<VideoThumbnailPlayerHandle, Video
           try {
             const res = await window.api.generateThumbnail(filePath, video.currentTime);
             if (res?.imagePath) {
-              onSummaryImageChange(res.imagePath, res.targetTime);
+              onSummaryImageChange(res.imagePath, Math.max(0.001, res.targetTime));
               return res.imagePath;
             }
           } catch (ffmpegErr) {
@@ -466,7 +469,7 @@ export const VideoThumbnailPlayer = forwardRef<VideoThumbnailPlayerHandle, Video
         }
         return captureFrame();
       },
-      getCurrentTime: () => (videoRef.current ? videoRef.current.currentTime : currentTime),
+      getCurrentTime: () => (videoRef.current ? Math.max(0.001, videoRef.current.currentTime) : null),
     }));
 
     const togglePlay = async () => {

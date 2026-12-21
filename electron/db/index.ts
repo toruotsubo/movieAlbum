@@ -233,6 +233,9 @@ function loadDatabaseFile(filePath: string, defaultName: string): JsonDatabaseSc
   if (!Array.isArray(loadedDb.settings.autocomplete_fields)) {
     loadedDb.settings.autocomplete_fields = [];
   }
+  if (typeof loadedDb.settings.hover_preview_enabled !== 'boolean') {
+    loadedDb.settings.hover_preview_enabled = true;
+  }
   loadedDb.keyRatings = createSafeRecord<number>(loadedDb.keyRatings);
   loadedDb.keyTags = createSafeRecord<string>(loadedDb.keyTags);
 
@@ -758,6 +761,10 @@ export function saveAppSettings(rawInput: SaveSettingsInput): AppSettings {
         : jsonDb!.settings.autocomplete_fields || [],
     language: input.language !== undefined ? input.language : jsonDb!.settings.language || 'auto',
     theme: input.theme !== undefined ? input.theme : jsonDb!.settings.theme || 'dark',
+    hover_preview_enabled:
+      input.hover_preview_enabled !== undefined
+        ? input.hover_preview_enabled
+        : jsonDb!.settings.hover_preview_enabled !== false,
   };
 
   nextSettingsCandidate.grouping_fields = normalizeGroupingFields(

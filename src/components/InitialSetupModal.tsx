@@ -44,6 +44,7 @@ interface InitialSetupModalProps {
     grouping_fields?: GroupingFieldId[];
     language?: LanguageSetting;
     theme?: ThemeSetting;
+    hover_preview_enabled?: boolean;
     database_name?: string;
   }) => void;
   onCancelInitialSetup?: () => Promise<void> | void;
@@ -82,6 +83,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
   const [selectedGroupingFields, setSelectedGroupingFields] = useState<GroupingFieldId[]>([...DEFAULT_GROUPING_FIELDS]);
   const [selectedLanguage, setSelectedLanguage] = useState<LanguageSetting>('auto');
   const [selectedTheme, setSelectedTheme] = useState<ThemeSetting>('dark');
+  const [hoverPreviewEnabled, setHoverPreviewEnabled] = useState(true);
   const [activeTab, setActiveTab] = useState<'initial' | 'settings' | 'licenses'>('settings');
 
   // 'title' と 'rating' 以外の項目の並び順ID配列
@@ -219,6 +221,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
       setCustom3DisplayInList(currentSettings.custom_field_3_display_in_list !== false);
       setSelectedLanguage(currentSettings.language || 'auto');
       setSelectedTheme(currentSettings.theme || 'dark');
+      setHoverPreviewEnabled(currentSettings.hover_preview_enabled !== false);
 
       if (currentSettings.key_fields && currentSettings.key_fields.length > 0) {
         setSelectedKeyFields(currentSettings.key_fields.slice(0, 3));
@@ -457,6 +460,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
       grouping_fields: validGroupingFields.length > 0 ? validGroupingFields : ['title'],
       language: selectedLanguage,
       theme: selectedTheme,
+      hover_preview_enabled: hoverPreviewEnabled,
     });
     if (onClose) onClose();
   };
@@ -496,6 +500,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
       grouping_fields: validGroupingFields.length > 0 ? validGroupingFields : ['title'],
       language: selectedLanguage,
       theme: selectedTheme,
+      hover_preview_enabled: hoverPreviewEnabled,
     });
     if (onClose) onClose();
   };
@@ -523,6 +528,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
     setSelectedGroupingFields([...DEFAULT_GROUPING_FIELDS]);
     setSelectedLanguage('auto');
     setSelectedTheme('dark');
+    setHoverPreviewEnabled(true);
     setReorderableFieldIds(DEFAULT_FIELD_ORDER.filter((id) => id !== 'title' && id !== 'rating'));
   };
 
@@ -1163,6 +1169,41 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
                 <ChevronDown className="w-4 h-4" />
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* Section 4: Hover Video Preview */}
+        <div className="space-y-3">
+          <h3 className="text-sm font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+            {t('settings_hover_preview_section')}
+          </h3>
+          <div className="flex items-center justify-between gap-4 p-4 rounded-xl bg-slate-100/80 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+            <div className="space-y-0.5 min-w-0">
+              <p className="text-sm font-medium text-slate-900 dark:text-white">
+                {t('settings_hover_preview_label')}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                {t('settings_hover_preview_desc')}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={hoverPreviewEnabled}
+              aria-label={t('settings_hover_preview_label')}
+              onClick={() => setHoverPreviewEnabled((prev) => !prev)}
+              className={clsx(
+                'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900',
+                hoverPreviewEnabled ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-700'
+              )}
+            >
+              <span
+                className={clsx(
+                  'inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform',
+                  hoverPreviewEnabled ? 'translate-x-6' : 'translate-x-1'
+                )}
+              />
+            </button>
           </div>
         </div>
       </>

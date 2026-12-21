@@ -177,11 +177,16 @@ const MovieFormModalContent: React.FC<MovieFormModalContentProps> = ({
     let finalImagePath = summaryImagePath;
     let finalCapturedTime = capturedTime;
 
-    // If player ref is active, attempt capture of current frame
+    // If inline video player is currently active, capture its current frame and timestamp
     if (playerRef.current) {
-      finalCapturedTime = playerRef.current.getCurrentTime();
       const captured = await playerRef.current.captureFrame();
-      if (captured) finalImagePath = captured;
+      if (captured) {
+        finalImagePath = captured;
+        const activePlayerTime = playerRef.current.getCurrentTime();
+        if (activePlayerTime !== null) {
+          finalCapturedTime = activePlayerTime;
+        }
+      }
     }
 
     let finalYear: number | null = null;

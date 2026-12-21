@@ -90,6 +90,7 @@ var DEFAULT_APP_SETTINGS = {
   grouping_fields: [...DEFAULT_GROUPING_FIELDS],
   language: "auto",
   theme: "dark",
+  hover_preview_enabled: true,
   database_name: "\u30A2\u30EB\u30D0\u30E0_00"
 };
 var DEFAULT_FIELD_ORDER = [
@@ -520,6 +521,9 @@ function sanitizeSettingsInput(input) {
   } else if (typeof raw.theme === "string" && ALLOWED_THEMES.has(raw.theme)) {
     clean.theme = raw.theme;
   }
+  if (typeof raw.hover_preview_enabled === "boolean") {
+    clean.hover_preview_enabled = raw.hover_preview_enabled;
+  }
   if (typeof raw.database_name === "string") {
     clean.database_name = raw.database_name.slice(0, 100);
   }
@@ -813,6 +817,9 @@ function loadDatabaseFile(filePath, defaultName) {
   }
   if (!Array.isArray(loadedDb.settings.autocomplete_fields)) {
     loadedDb.settings.autocomplete_fields = [];
+  }
+  if (typeof loadedDb.settings.hover_preview_enabled !== "boolean") {
+    loadedDb.settings.hover_preview_enabled = true;
   }
   loadedDb.keyRatings = createSafeRecord(loadedDb.keyRatings);
   loadedDb.keyTags = createSafeRecord(loadedDb.keyTags);
@@ -1226,7 +1233,8 @@ function saveAppSettings(rawInput) {
     field_order: input.field_order || jsonDb.settings.field_order || DEFAULT_FIELD_ORDER,
     autocomplete_fields: input.autocomplete_fields !== void 0 ? input.autocomplete_fields : jsonDb.settings.autocomplete_fields || [],
     language: input.language !== void 0 ? input.language : jsonDb.settings.language || "auto",
-    theme: input.theme !== void 0 ? input.theme : jsonDb.settings.theme || "dark"
+    theme: input.theme !== void 0 ? input.theme : jsonDb.settings.theme || "dark",
+    hover_preview_enabled: input.hover_preview_enabled !== void 0 ? input.hover_preview_enabled : jsonDb.settings.hover_preview_enabled !== false
   };
   nextSettingsCandidate.grouping_fields = normalizeGroupingFields(
     input.grouping_fields !== void 0 ? input.grouping_fields : jsonDb.settings.grouping_fields,

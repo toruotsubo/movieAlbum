@@ -387,6 +387,9 @@ export function sanitizeSettingsInput(input: unknown): SaveSettingsInput {
   } else if (typeof raw.theme === 'string' && ALLOWED_THEMES.has(raw.theme)) {
     clean.theme = raw.theme as SaveSettingsInput['theme'];
   }
+  if (typeof raw.hover_preview_enabled === 'boolean') {
+    clean.hover_preview_enabled = raw.hover_preview_enabled;
+  }
   if (typeof raw.database_name === 'string') {
     clean.database_name = raw.database_name.slice(0, 100);
   }

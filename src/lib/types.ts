@@ -43,6 +43,7 @@ export interface AppSettings {
   grouping_fields?: GroupingFieldId[]; // Fields used to match movies when grouping is enabled
   language?: 'auto' | 'ja' | 'en' | 'zh-CN' | 'zh-TW' | null; // Language setting
   theme?: ThemeSetting | null; // Color theme setting
+  hover_preview_enabled?: boolean; // Play 4s loop preview on thumbnail hover
   database_name?: string;
 }
 
@@ -85,6 +86,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   grouping_fields: [...DEFAULT_GROUPING_FIELDS],
   language: 'auto',
   theme: 'dark',
+  hover_preview_enabled: true,
   database_name: 'アルバム_00',
 };
 
