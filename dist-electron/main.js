@@ -90,7 +90,7 @@ var DEFAULT_APP_SETTINGS = {
   grouping_fields: [...DEFAULT_GROUPING_FIELDS],
   language: "auto",
   theme: "dark",
-  database_name: "\u8A2D\u5B9A\u30D5\u30A1\u30A4\u30EB_00"
+  database_name: "\u30A2\u30EB\u30D0\u30E0_00"
 };
 var DEFAULT_FIELD_ORDER = [
   "title",
@@ -716,7 +716,7 @@ function loadManifest() {
   }
   const legacyFilePath = import_path2.default.join(dbDir, "movie_manager.json");
   const initialId = "db_00";
-  const initialName = "\u8A2D\u5B9A\u30D5\u30A1\u30A4\u30EB_00";
+  const initialName = "\u30A2\u30EB\u30D0\u30E0_00";
   const initialFilename = "db_00.json";
   const targetInitialPath = import_path2.default.join(dbDir, initialFilename);
   if (import_fs2.default.existsSync(legacyFilePath) && !import_fs2.default.existsSync(targetInitialPath)) {
@@ -758,7 +758,7 @@ function saveManifest(manifest) {
 function getNextDatabaseNumber(manifest) {
   const usedNumbers = /* @__PURE__ */ new Set();
   for (const db of manifest.databases) {
-    const nameMatch = db.name.match(/設定ファイル_(\d+)/);
+    const nameMatch = db.name.match(/(?:アルバム|設定ファイル)_(\d+)/);
     if (nameMatch) {
       usedNumbers.add(parseInt(nameMatch[1], 10));
     }
@@ -900,7 +900,7 @@ function createDatabase(nameInput) {
   const numStr = getNextDatabaseNumber(manifest);
   const id = `db_${numStr}`;
   const trimmedName = typeof nameInput === "string" ? nameInput.trim().slice(0, 100) : "";
-  const name = trimmedName || `\u8A2D\u5B9A\u30D5\u30A1\u30A4\u30EB_${numStr}`;
+  const name = trimmedName || `\u30A2\u30EB\u30D0\u30E0_${numStr}`;
   const filename = `${id}.json`;
   const filePath = validateDatabaseFilename(filename, getDbDir());
   if (!filePath) {
@@ -943,7 +943,7 @@ function duplicateDatabase(nameInput) {
   if (!filePath) {
     throw new Error("Failed to resolve safe database path");
   }
-  const sourceName = jsonDb.settings.database_name || "\u8A2D\u5B9A\u30D5\u30A1\u30A4\u30EB_00";
+  const sourceName = jsonDb.settings.database_name || "\u30A2\u30EB\u30D0\u30E0_00";
   const trimmedName = typeof nameInput === "string" ? nameInput.trim().slice(0, 100) : "";
   const finalName = trimmedName || `${sourceName}_copy`;
   const duplicatedDb = {
@@ -1474,7 +1474,7 @@ function updateKeyItemDetails(input) {
 }
 function resetAllData() {
   if (!jsonDb) initDatabase();
-  const currentDbName = jsonDb.settings.database_name || "\u8A2D\u5B9A\u30D5\u30A1\u30A4\u30EB_00";
+  const currentDbName = jsonDb.settings.database_name || "\u30A2\u30EB\u30D0\u30E0_00";
   jsonDb = {
     settings: {
       ...DEFAULT_APP_SETTINGS,
