@@ -272,6 +272,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSettings(updated);
       await refreshData();
     }
+    setIsSettingsOpen(false);
+  };
+
+  const handleCancelInitialSetup = async () => {
+    if (window.api && settings && !settings.is_initialized) {
+      const updated = await window.api.saveSettings({
+        ...settings,
+        is_initialized: true,
+      });
+      setSettings(updated);
+      await refreshData();
+    }
+    setIsSettingsOpen(false);
   };
 
   const updateMovieRating = async (id: number, rating: number) => {
@@ -444,8 +457,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           onDuplicateDatabase={handleDuplicateDatabase}
           onDeleteDatabase={handleDeleteDatabase}
           onSave={handleSaveSettings}
+          onCancelInitialSetup={handleCancelInitialSetup}
           onResetData={handleResetData}
-          onClose={settings?.is_initialized ? () => setIsSettingsOpen(false) : undefined}
+          onClose={() => setIsSettingsOpen(false)}
         />
 
         <MovieFormModal

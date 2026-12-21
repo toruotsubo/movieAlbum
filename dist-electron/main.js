@@ -909,6 +909,7 @@ function createDatabase(nameInput) {
   const newDb = {
     settings: {
       ...DEFAULT_APP_SETTINGS,
+      is_initialized: true,
       database_name: name
     },
     movies: [],

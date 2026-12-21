@@ -348,6 +348,7 @@ export function createDatabase(nameInput?: string): { state: DatabaseState; sett
   const newDb: JsonDatabaseSchema = {
     settings: {
       ...DEFAULT_APP_SETTINGS,
+      is_initialized: true,
       database_name: name,
     },
     movies: [],
