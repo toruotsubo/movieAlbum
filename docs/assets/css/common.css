@@ -183,7 +183,7 @@ body {
 .main section .table {
   width: 100%;
   margin: 1em 0 0;
-  overflow-x: scroll;
+  overflow-x: auto;
 }
 .main section .table table {
   white-space: nowrap;

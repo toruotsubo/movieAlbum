@@ -85,7 +85,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   grouping_fields: [...DEFAULT_GROUPING_FIELDS],
   language: 'auto',
   theme: 'dark',
-  database_name: '設定ファイル_00',
+  database_name: 'アルバム_00',
 };
 
 export interface Movie {

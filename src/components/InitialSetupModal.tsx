@@ -64,7 +64,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
 }) => {
   const { t, lang } = useApp();
   const modalRef = useFocusTrap<HTMLDivElement>(isOpen);
-  const [databaseName, setDatabaseName] = useState('設定ファイル_00');
+  const [databaseName, setDatabaseName] = useState('アルバム_00');
   const [genreLabel, setGenreLabel] = useState('');
   const [castLabel, setCastLabel] = useState('');
   const [editingLabelField, setEditingLabelField] = useState<'genre' | 'cast' | null>(null);
@@ -199,7 +199,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
     if (isOpen && currentSettings && (!isLoadedRef.current || loadedDbIdRef.current !== currentDbId)) {
       isLoadedRef.current = true;
       loadedDbIdRef.current = currentDbId;
-      setDatabaseName(currentSettings.database_name || '設定ファイル_00');
+      setDatabaseName(currentSettings.database_name || 'アルバム_00');
       setGenreLabel(currentSettings.genre_label || '');
       setCastLabel(currentSettings.cast_label || '');
       setEditingLabelField(null);
@@ -351,7 +351,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
 
   const handleDuplicateDatabase = async () => {
     if (onDuplicateDatabase) {
-      const baseName = currentDbDisplayName || databaseName.trim() || '設定ファイル_00';
+      const baseName = currentDbDisplayName || databaseName.trim() || 'アルバム_00';
       const copyName = t('settings_db_copy_name', { name: baseName });
       await onDuplicateDatabase(copyName);
     }
@@ -420,7 +420,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
         : castLabel;
     onSave({
       is_initialized: true,
-      database_name: databaseName.trim() || '設定ファイル_00',
+      database_name: databaseName.trim() || 'アルバム_00',
       genre_label: effectiveGenreLabel.trim() || null,
       cast_label: effectiveCastLabel.trim() || null,
       custom_field_1_name: custom1.trim() || null,

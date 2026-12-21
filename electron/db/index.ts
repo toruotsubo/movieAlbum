@@ -69,7 +69,7 @@ interface JsonDatabaseSchema {
 
 export interface DatabaseMeta {
   id: string; // e.g. "db_00"
-  name: string; // e.g. "設定ファイル_00"
+  name: string; // e.g. "アルバム_00"
   filename: string; // e.g. "db_00.json"
   created_at: string;
 }
@@ -126,7 +126,7 @@ function loadManifest(): DatabaseManifest {
   // Migrate from legacy single db (movie_manager.json) or create new default
   const legacyFilePath = path.join(dbDir, 'movie_manager.json');
   const initialId = 'db_00';
-  const initialName = '設定ファイル_00';
+  const initialName = 'アルバム_00';
   const initialFilename = 'db_00.json';
   const targetInitialPath = path.join(dbDir, initialFilename);
 
@@ -173,7 +173,7 @@ function saveManifest(manifest: DatabaseManifest): void {
 function getNextDatabaseNumber(manifest: DatabaseManifest): string {
   const usedNumbers = new Set<number>();
   for (const db of manifest.databases) {
-    const nameMatch = db.name.match(/設定ファイル_(\d+)/);
+    const nameMatch = db.name.match(/(?:アルバム|設定ファイル)_(\d+)/);
     if (nameMatch) {
       usedNumbers.add(parseInt(nameMatch[1], 10));
     }
@@ -338,7 +338,7 @@ export function createDatabase(nameInput?: string): { state: DatabaseState; sett
   const numStr = getNextDatabaseNumber(manifest);
   const id = `db_${numStr}`;
   const trimmedName = typeof nameInput === 'string' ? nameInput.trim().slice(0, 100) : '';
-  const name = trimmedName || `設定ファイル_${numStr}`;
+  const name = trimmedName || `アルバム_${numStr}`;
   const filename = `${id}.json`;
   const filePath = validateDatabaseFilename(filename, getDbDir());
   if (!filePath) {
@@ -389,7 +389,7 @@ export function duplicateDatabase(nameInput?: string): { state: DatabaseState; s
     throw new Error('Failed to resolve safe database path');
   }
 
-  const sourceName = jsonDb!.settings.database_name || '設定ファイル_00';
+  const sourceName = jsonDb!.settings.database_name || 'アルバム_00';
   const trimmedName = typeof nameInput === 'string' ? nameInput.trim().slice(0, 100) : '';
   const finalName = trimmedName || `${sourceName}_copy`;
 
@@ -1062,7 +1062,7 @@ export function updateKeyItemDetails(input: UpdateKeyItemInput): void {
 export function resetAllData(): AppSettings {
   if (!jsonDb) initDatabase();
 
-  const currentDbName = jsonDb!.settings.database_name || '設定ファイル_00';
+  const currentDbName = jsonDb!.settings.database_name || 'アルバム_00';
 
   jsonDb = {
     settings: {
