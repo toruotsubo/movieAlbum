@@ -239,9 +239,12 @@ body {
   font-size: 1em;
 }
 .main section .banner {
+  margin: 1em 0 0;
+}
+.main section .banner .appearIn {
   display: flex;
   flex-wrap: wrap;
-  margin: 1em 0 0;
+  margin: 0.5em 0 0;
   gap: 0.5em;
 }
 
