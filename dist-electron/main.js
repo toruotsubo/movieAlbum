@@ -2258,8 +2258,8 @@ function createWindow() {
   import_electron3.nativeTheme.themeSource = initialTheme === "auto" ? "system" : initialTheme;
   const initialColors = resolveIsDarkTheme(initialTheme) ? THEME_WINDOW_COLORS.dark : THEME_WINDOW_COLORS.light;
   mainWindow = new import_electron3.BrowserWindow({
-    width: 1280,
-    height: 800,
+    width: 1366,
+    height: 768,
     minWidth: 1024,
     minHeight: 700,
     title: "movieAlbum",

@@ -149,8 +149,8 @@ function createWindow() {
     : THEME_WINDOW_COLORS.light;
 
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 800,
+    width: 1366,
+    height: 768,
     minWidth: 1024,
     minHeight: 700,
     title: 'movieAlbum',
