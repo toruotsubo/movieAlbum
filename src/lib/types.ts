@@ -138,6 +138,11 @@ export interface UpdateKeyItemInput {
   rating?: number;
 }
 
+export interface DroppedVideoFile {
+  filePath: string;
+  fileName: string;
+}
+
 export interface CreateMovieInput {
   file_path: string;
   file_name: string;

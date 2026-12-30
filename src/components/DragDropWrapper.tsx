@@ -4,14 +4,16 @@ import React, { useState, useEffect } from 'react';
 import { DatabasePlus } from 'lucide-react';
 import { useApp } from './AppProvider';
 import { isVideoFile } from '@/lib/utils';
+import { DroppedVideoFile } from '@/lib/types';
 import { ConfirmModal } from './ConfirmModal';
 
 interface DragDropWrapperProps {
   children: React.ReactNode;
   onFileDrop: (filePath: string, fileName: string) => void;
+  onFilesDrop?: (files: DroppedVideoFile[]) => void;
 }
 
-export const DragDropWrapper: React.FC<DragDropWrapperProps> = ({ children, onFileDrop }) => {
+export const DragDropWrapper: React.FC<DragDropWrapperProps> = ({ children, onFileDrop, onFilesDrop }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [showInvalidModal, setShowInvalidModal] = useState(false);
   const { t } = useApp();
@@ -62,28 +64,64 @@ export const DragDropWrapper: React.FC<DragDropWrapperProps> = ({ children, onFi
 
     const files = e.dataTransfer.files;
     if (files && files.length > 0) {
-      const file = files[0];
-      
-      // Get OS File Path using Electron webUtils API (Electron 30+ compliant)
-      let filePath = '';
-      if (typeof window !== 'undefined' && window.api?.getPathForFile) {
-        filePath = window.api.getPathForFile(file);
-      } else {
-        filePath = (file as any).path || '';
-      }
-
-      console.log('Dropped file:', file.name, 'Path:', filePath);
-
-      // Check if dropped file is a video file
-      if (!isVideoFile(filePath || file.name, file.type)) {
+      // Reject immediately if any dropped item is a directory
+      const items = e.dataTransfer.items ? Array.from(e.dataTransfer.items) : [];
+      const hasDirectory = items.some((item) => {
+        const entry = typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null;
+        return Boolean(entry?.isDirectory);
+      });
+      if (hasDirectory) {
         setShowInvalidModal(true);
         return;
       }
 
-      if (filePath) {
-        onFileDrop(filePath, file.name);
-      } else {
-        alert(t('error_cannot_get_file_path'));
+      const fileList = Array.from(files);
+
+      // Reject immediately if any dropped file is not a video file
+      if (fileList.some((file) => !isVideoFile(file.name, file.type))) {
+        setShowInvalidModal(true);
+        return;
+      }
+
+      const resolvedFiles: DroppedVideoFile[] = [];
+      const seenPaths = new Set<string>();
+
+      for (const file of fileList) {
+        // Get OS File Path using Electron webUtils API (Electron 30+ compliant)
+        let filePath = '';
+        if (typeof window !== 'undefined' && window.api?.getPathForFile) {
+          filePath = window.api.getPathForFile(file);
+        } else {
+          filePath = (file as any).path || '';
+        }
+
+        console.log('Dropped file:', file.name, 'Path:', filePath);
+
+        if (!isVideoFile(filePath || file.name, file.type)) {
+          setShowInvalidModal(true);
+          return;
+        }
+
+        if (!filePath) {
+          alert(t('error_cannot_get_file_path'));
+          return;
+        }
+
+        const normalizedKey = filePath.replace(/\\/g, '/').toLowerCase();
+        if (!seenPaths.has(normalizedKey)) {
+          seenPaths.add(normalizedKey);
+          resolvedFiles.push({ filePath, fileName: file.name });
+        }
+      }
+
+      if (resolvedFiles.length === 1) {
+        onFileDrop(resolvedFiles[0].filePath, resolvedFiles[0].fileName);
+      } else if (resolvedFiles.length > 1) {
+        if (onFilesDrop) {
+          onFilesDrop(resolvedFiles);
+        } else {
+          onFileDrop(resolvedFiles[0].filePath, resolvedFiles[0].fileName);
+        }
       }
     }
   };

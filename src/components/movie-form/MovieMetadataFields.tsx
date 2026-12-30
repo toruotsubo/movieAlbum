@@ -35,6 +35,7 @@ interface MovieMetadataFieldsProps {
   formData: MovieFormData;
   settings: AppSettings | null;
   showKana: boolean;
+  titlePlaceholder?: string;
   onFieldChange: <K extends keyof MovieFormData>(field: K, value: MovieFormData[K]) => void;
   onToggleGrouping: () => void;
 }
@@ -43,6 +44,7 @@ export const MovieMetadataFields: React.FC<MovieMetadataFieldsProps> = ({
   formData,
   settings,
   showKana,
+  titlePlaceholder,
   onFieldChange,
   onToggleGrouping,
 }) => {
@@ -119,7 +121,7 @@ export const MovieMetadataFields: React.FC<MovieMetadataFieldsProps> = ({
           type="text"
           value={formData.title}
           onChange={(e) => onFieldChange('title', e.target.value)}
-          placeholder={t('form_title_placeholder')}
+          placeholder={titlePlaceholder || t('form_title_placeholder')}
           className="w-full bg-white dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700/70 rounded-xl px-4 py-2.5 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-blue-500"
         />
       </div>

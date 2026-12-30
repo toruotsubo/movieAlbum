@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { AppSettings, Movie, KeyItemGroup, DatabaseInfo, DatabaseState } from '../lib/types';
+import { AppSettings, Movie, KeyItemGroup, DatabaseInfo, DatabaseState, DroppedVideoFile } from '../lib/types';
 import { Navbar } from './Navbar';
 import { TitleBar } from './TitleBar';
 import { InitialSetupModal } from './InitialSetupModal';
@@ -135,6 +135,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [activeMovie, setActiveMovie] = useState<Partial<Movie> | null>(null);
+  const [batchFiles, setBatchFiles] = useState<DroppedVideoFile[] | null>(null);
+  const isBatchSavingRef = React.useRef(false);
 
   const [isKeyItemFormOpen, setIsKeyItemFormOpen] = useState(false);
   const [activeKeyGroup, setActiveKeyGroup] = useState<KeyItemGroup | null>(null);
@@ -325,6 +327,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const openEditMovieModal = (movie: Partial<Movie>) => {
+    setBatchFiles(null);
     setActiveMovie(movie);
     setIsFormOpen(true);
   };
@@ -339,7 +342,110 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await refreshData();
   };
 
+  const handleSaveBatchMovies = async (
+    commonData: Partial<Movie>,
+    files: DroppedVideoFile[],
+    onProgress: (current: number, total: number) => void
+  ) => {
+    if (!window.api) return;
+    isBatchSavingRef.current = true;
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        onProgress(i + 1, files.length);
+
+        try {
+          const existingMovie = window.api.getMovieByPath
+            ? await window.api.getMovieByPath(file.filePath)
+            : movies.find((m) => m.file_path === file.filePath) || null;
+
+          const fallbackTitle = file.fileName.replace(/\.[^/.]+$/, '') || file.fileName;
+          const resolvedTitle = commonData.title || fallbackTitle;
+
+          if (existingMovie) {
+            await window.api.updateMovie({
+              id: existingMovie.id,
+              title: resolvedTitle,
+              genre: commonData.genre ?? null,
+              cast: commonData.cast ?? null,
+              cast_kana: commonData.cast_kana ?? null,
+              release_year: commonData.release_year ?? null,
+              release_date: commonData.release_date ?? null,
+              rating: commonData.rating ?? 3,
+              comment: commonData.comment ?? null,
+              tags: commonData.tags ?? null,
+              custom_field_1: commonData.custom_field_1 ?? null,
+              custom_field_2: commonData.custom_field_2 ?? null,
+              custom_field_3: commonData.custom_field_3 ?? null,
+              is_grouped: commonData.is_grouped ?? false,
+            });
+          } else {
+            let meta = null;
+            if (window.api.extractMetadata) {
+              try {
+                meta = await window.api.extractMetadata(file.filePath);
+              } catch (err) {
+                console.warn('Failed to extract metadata during batch add:', file.filePath, err);
+              }
+            }
+
+            let summaryImagePath: string | null = null;
+            let capturedTime: number | null = null;
+            let duration = meta?.duration || null;
+
+            if (window.api.generateThumbnail) {
+              try {
+                const targetTime = duration && duration > 0 ? duration * 0.5 : null;
+                const thumbRes = await window.api.generateThumbnail(file.filePath, targetTime);
+                if (thumbRes?.imagePath) {
+                  summaryImagePath = thumbRes.imagePath;
+                  if (thumbRes.duration && thumbRes.duration > 0 && (!duration || duration <= 0)) {
+                    duration = thumbRes.duration;
+                  }
+                  capturedTime = Math.max(0.001, thumbRes.targetTime);
+                }
+              } catch (err) {
+                console.warn('Failed to generate summary thumbnail during batch add:', file.filePath, err);
+              }
+            }
+
+            await window.api.addMovie({
+              file_path: file.filePath,
+              file_name: file.fileName,
+              title: resolvedTitle,
+              genre: commonData.genre ?? null,
+              cast: commonData.cast ?? null,
+              cast_kana: commonData.cast_kana ?? null,
+              release_year: commonData.release_year ?? null,
+              release_date: commonData.release_date ?? null,
+              rating: commonData.rating ?? 3,
+              comment: commonData.comment ?? null,
+              tags: commonData.tags ?? null,
+              custom_field_1: commonData.custom_field_1 ?? null,
+              custom_field_2: commonData.custom_field_2 ?? null,
+              custom_field_3: commonData.custom_field_3 ?? null,
+              is_grouped: commonData.is_grouped ?? false,
+              summary_image_path: summaryImagePath,
+              captured_time: capturedTime,
+              duration,
+              width: meta?.width || null,
+              height: meta?.height || null,
+              frame_rate: meta?.frame_rate || null,
+              file_size: meta?.file_size || null,
+            });
+          }
+        } catch (fileErr) {
+          console.error('Failed to save dropped video in batch:', file.filePath, fileErr);
+        }
+      }
+    } finally {
+      isBatchSavingRef.current = false;
+      await refreshData();
+    }
+  };
+
   const handleFileDrop = async (filePath: string, fileName: string) => {
+    if (isBatchSavingRef.current) return;
     if (!isVideoFile(filePath || fileName)) {
       return;
     }
@@ -378,6 +484,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         file_size: meta?.file_size || null,
       });
     }
+  };
+
+  const handleFilesDrop = (files: DroppedVideoFile[]) => {
+    if (isBatchSavingRef.current || files.length === 0) return;
+    if (files.length === 1) {
+      void handleFileDrop(files[0].filePath, files[0].fileName);
+      return;
+    }
+
+    const sortedFiles = [...files].sort((a, b) =>
+      a.filePath.localeCompare(b.filePath, 'ja')
+    );
+    const firstFile = sortedFiles[0];
+    const autocompleted = extractAutocompleteFieldsFromPath(
+      firstFile.filePath,
+      firstFile.fileName,
+      settings,
+      movies,
+      showKana
+    );
+
+    setActiveMovie({
+      ...autocompleted,
+      rating: 3,
+    });
+    setBatchFiles(sortedFiles);
+    setIsFormOpen(true);
   };
 
   const handleResetData = async () => {
@@ -443,7 +576,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setOnRemoveHeaderTag,
       }}
     >
-      <DragDropWrapper onFileDrop={handleFileDrop}>
+      <DragDropWrapper onFileDrop={handleFileDrop} onFilesDrop={handleFilesDrop}>
         <TitleBar />
         <Navbar onOpenSettings={() => setIsSettingsOpen(true)} />
         <main className="px-6 py-8">{children}</main>
@@ -465,12 +598,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         <MovieFormModal
           isOpen={isFormOpen}
           movie={activeMovie}
+          batchFiles={batchFiles}
           settings={settings}
           onSave={handleSaveMovie}
+          onSaveBatch={handleSaveBatchMovies}
           onDelete={handleDeleteMovie}
           onClose={() => {
             setIsFormOpen(false);
             setActiveMovie(null);
+            setBatchFiles(null);
           }}
         />
 
