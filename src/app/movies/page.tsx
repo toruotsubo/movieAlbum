@@ -297,6 +297,10 @@ function MoviesContent() {
 
       result = result.filter((group) => {
         return terms.every((term) => {
+          // 特殊キーワード: #group で2本以上のグループ化動画に絞り込み
+          if (term === '#group' || term === '＃group') {
+            return group.length > 1;
+          }
           return group.some((m) => {
             // タイトル
             if (m.title && m.title.toLowerCase().includes(term)) return true;
